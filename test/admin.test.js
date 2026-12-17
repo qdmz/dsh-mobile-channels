@@ -29,6 +29,12 @@ test('守护进程形态：能力探测 / 建通道 / 配对码 / 准入 / 会�
     assert.equal(info.mode, 'daemon')
     assert.deepEqual(info.kinds.map((k) => k.kind).sort(), ['dingtalk', 'feishu', 'mock', 'qq', 'telegram', 'wechat', 'wecom', 'yuanbao'])
     assert.equal(info.kinds.find((k) => k.kind === 'wecom').capabilities.stream, true)
+    // 0.2.3：版本号 + QQ 配置接口能力位（App 据此判断要不要提示升级）
+    assert.equal(info.version, JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version)
+    assert.ok(info.features.includes('qqbot-config'))
+    // 没有 QQ 处理器的形态（守护进程）对子路径回 404，而不是落到通用的集成详情
+    const sub = await api(d.port, 'GET', '/v1/integrations/qqbot/status')
+    assert.equal(sub.status, 404); assert.equal(sub.json.error.code, 'not-found')
 
     // 建一个测试通道并启用
     const created = await api(d.port, 'POST', '/v1/channels', { kind: 'mock', id: 'm1', label: '测试', enable: true })

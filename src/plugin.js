@@ -62,7 +62,7 @@ export function apply (ctx, config = {}) {
   // 「当前 DSH 用的 profile」：优先移动端插件所在的那个（自登记结果），其次本插件所在的。
   const runningProfile = () => registration?.current()?.profile || ownProfile || null
   const integrations = () => ({ qqbot: detectQqbot({ ctx, profileDir: config.profileDir || null, runningProfile: runningProfile() }) })
-  const qqbot = createQqbotHandler({ detect: () => integrations().qqbot })
+  const qqbot = createQqbotHandler({ detect: () => integrations().qqbot, version: VERSION })
   const runtime = () => {
     const r = registration?.current() || { state: 'pending' }
     return {

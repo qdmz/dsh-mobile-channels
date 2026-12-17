@@ -42,17 +42,17 @@ Requires Node.js ≥ 22, DSH ≥ 0.2 (`dsh` on PATH) and `pnpm` (used by `dsh pl
 
 ```sh
 # Recommended: install script (finds the profile(s) holding the mobile plugin and the profile the running DSH uses, installs into all of them)
-curl -fsSL https://github.com/qdmz/dsh-mobile-channels/releases/download/v0.2.2/install.sh | bash
+curl -fsSL https://github.com/qdmz/dsh-mobile-channels/releases/latest/download/install.sh | bash
 
 # Manual: find the mobile plugin's profile (the segment after profiles/), then install there
 ls -d ~/.dsh/profiles/*/node_modules/dsh-mobile-plugin
-dsh plugin --profile <name> add https://github.com/qdmz/dsh-mobile-channels/releases/download/v0.2.2/dsh-mobile-channels-0.2.2.tgz --config.strict-dep-builds=false
+dsh plugin --profile <name> add https://github.com/qdmz/dsh-mobile-channels/releases/download/v0.2.3/dsh-mobile-channels-0.2.3.tgz --config.strict-dep-builds=false
 
 # Optional: daemon mode (channels in a systemd --user service bound to 127.0.0.1:18790)
-curl -fsSL https://github.com/qdmz/dsh-mobile-channels/releases/download/v0.2.2/install.sh | bash -s -- --daemon
+curl -fsSL https://github.com/qdmz/dsh-mobile-channels/releases/latest/download/install.sh | bash -s -- --daemon
 ```
 
-If GitHub Releases are slow, fetch the script from `https://cdn.jsdelivr.net/gh/qdmz/dsh-mobile-channels@v0.2.2/install.sh` or `https://raw.githubusercontent.com/qdmz/dsh-mobile-channels/v0.2.2/install.sh` (the package itself still comes from the Release; use `--from <local tgz>` to override).
+If GitHub Releases are slow, fetch the script from `https://cdn.jsdelivr.net/gh/qdmz/dsh-mobile-channels@v0.2.3/install.sh` or `https://raw.githubusercontent.com/qdmz/dsh-mobile-channels/v0.2.3/install.sh` (the package itself still comes from the Release; use `--from <local tgz>` to override).
 
 `--config.strict-dep-builds=false`: recent pnpm (seen with 12.x) fails with `ERR_PNPM_IGNORED_BUILDS` over protobufjs (a Feishu SDK dependency) and DSH then does not register the plugin in the profile; the flag turns that strict check off (the protobufjs script is not needed).
 
@@ -66,7 +66,7 @@ Then **restart DSH** the way you normally start it (`dsh web`, `dsh mobile`, the
 - Self-registration: once loaded, if the plugin isn't in the `node_modules` the mobile plugin scans (e.g. mounted from elsewhere via `--patch`), it symlinks itself there; the mobile plugin sees it on the next request, no restart.
 - Single instance: when several DSH processes on one machine have the plugin, only one connects to the IMs (lock file `~/.dsh/dsh-mobile-channels/instance.lock`); the others answer admin calls with `503 standby` naming the running process, and take over within 30 s after it exits.
 
-Uninstall: `curl -fsSL https://github.com/qdmz/dsh-mobile-channels/releases/download/v0.2.2/install.sh | bash -s -- --uninstall` (removes it from every profile and deletes self-registration links), or `dsh plugin --profile <name> remove dsh-mobile-channels`. State in `~/.dsh/dsh-mobile-channels` is kept.
+Uninstall: `curl -fsSL https://github.com/qdmz/dsh-mobile-channels/releases/latest/download/install.sh | bash -s -- --uninstall` (removes it from every profile and deletes self-registration links), or `dsh plugin --profile <name> remove dsh-mobile-channels`. State in `~/.dsh/dsh-mobile-channels` is kept.
 
 ## Troubleshooting
 
@@ -76,7 +76,7 @@ The mobile plugin found no package declaring the `dsh-mobile-channels` service i
 
 1. The plugin is in a profile DSH isn't running (most often: installed into `web` per the old instructions while DSH runs `mobile` / `desktop` / another profile). App 1.0.11+ tells "not loaded" apart from "loaded but not registered".
 2. DSH wasn't restarted after installing.
-3. The mobile plugin runs from a source tree (e.g. `node …/dsh-mobile-plugin/host.js` with no copy in the profile): without the plugin shell no third-party service can be registered; `dsh plugin --profile mobile add dsh-mobile-plugin` and start the profile copy.
+3. The mobile host runs outside a profile (e.g. `/opt/dsh-mobile/host.js`, systemd unit `dsh-host`): by default it only scans the directory around its own package and can't see plugins installed in the profile. See "Mobile host outside a profile (/opt/dsh-mobile)" below.
 
 Check:
 
@@ -84,10 +84,25 @@ Check:
 ls -d ~/.dsh/profiles/*/node_modules/dsh-mobile-plugin     # which profile holds the mobile plugin
 ls -d ~/.dsh/profiles/*/node_modules/dsh-mobile-channels   # which profile holds this plugin (they must overlap)
 ps -eo args | grep -E 'dsh|host\.js' | grep -v grep       # which profile DSH was started with
-curl -fsSL https://github.com/qdmz/dsh-mobile-channels/releases/download/v0.2.2/install.sh | bash -s -- --dry-run   # the script's detection
+curl -fsSL https://github.com/qdmz/dsh-mobile-channels/releases/latest/download/install.sh | bash -s -- --dry-run   # the script's detection
 ```
 
 Fix: run the install script (or `dsh plugin --profile <mobile plugin's profile> add …tgz`), restart DSH, tap "Check again" in the app.
+
+**Mobile host outside a profile (e.g. `/opt/dsh-mobile`, unit `dsh-host`)**
+
+In this layout DSH loads plugins from `$DSH_HOME/profiles/<DSH_MOBILE_PROFILE, default mobile>`, but the directory where the mobile plugin looks for third-party services comes from `DSH_MOBILE_PROFILE_NODE_MODULES`; unset, it is the directory around its own package. Steps:
+
+1. Set the variable once on the service (upgrades don't need this again):
+   ```sh
+   sudo mkdir -p /etc/systemd/system/dsh-host.service.d
+   printf '[Service]\nEnvironment=DSH_MOBILE_PROFILE_NODE_MODULES=/home/<user>/.dsh/profiles/mobile/node_modules\n' | sudo tee /etc/systemd/system/dsh-host.service.d/dsh-channels.conf
+   sudo systemctl daemon-reload
+   ```
+2. Run the install script as the service's user. Since 0.2.3 it reads `DSH_MOBILE_PROFILE_NODE_MODULES`, `DSH_MOBILE_PROFILE` and `DSH_HOME` from the host process (or the systemd unit's `Environment=` / `EnvironmentFile=`) and installs into that profile; if the variable is unset it prints the fix above; if it points somewhere that isn't a profile, it installs into the profile and links the package into that directory. Re-running on a host where you already set the variable changes nothing extra.
+3. `sudo systemctl restart dsh-host`, then "Check again" in the app.
+
+**The QQ bot page only says "loaded, but AppID / AppSecret not configured" with no QR code or form**: the channels plugin on the server is older than 0.2.2 (or DSH wasn't restarted after upgrading) and has no QQ config API. Upgrade with the install script and restart DSH. App 1.0.12+ shows an "upgrade needed" card with the command.
 
 **`HTTP 404 · not-found` / `upstream-unreachable`**: the service is registered but the plugin's routes aren't there — DSH not restarted yet, or the daemon isn't running (`systemctl --user status dsh-mobile-channels`).
 
@@ -182,7 +197,7 @@ Use Tencent's official plugin (MIT):
 dsh plugin --profile <the mobile plugin's profile> add @tencent-connect/dsh-qqbot
 ```
 
-Restart DSH. **Since 0.2.2 you can configure it in the phone app under Message channels → QQ bot** (app 1.0.11+):
+Restart DSH. **Since 0.2.2 you can configure it in the phone app under Message channels → QQ bot** (app 1.0.11+; 1.0.12+ recommended):
 
 - **QR binding (recommended)**: the official plugin requests a binding QR code from QQ, the app draws it on the phone, scan and confirm with mobile QQ and a bot is created and bound automatically; the plugin stores the credentials;
 - **Manual**: create a bot on the [QQ open platform](https://q.qq.com), copy AppID / AppSecret from Development settings (the AppSecret is write-only and never returned by any API); add your QQ account or a test group under Sandbox before going live;

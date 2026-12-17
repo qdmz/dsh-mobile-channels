@@ -18,7 +18,7 @@ export const QQ_SETUP_DOCS = 'https://bot.q.qq.com/wiki/'
 
 const err = (code, message) => ({ ok: false, error: { code, message } })
 
-export function createQqbotHandler ({ detect, call = callQqbot }) {
+export function createQqbotHandler ({ detect, call = callQqbot, version = null }) {
   return async function handle (req, res) {
     const url = new URL(req.url, 'http://x')
     if (!url.pathname.startsWith(PREFIX)) return false
@@ -34,7 +34,7 @@ export function createQqbotHandler ({ detect, call = callQqbot }) {
       const body = ['POST', 'PUT', 'PATCH'].includes(method) ? await readJson(req) : {}
       if (sub === 'status' && method === 'GET') {
         const integ = detect()
-        const out = { ok: true, integration: integ, setupDocs: QQ_SETUP_DOCS, platform: 'https://q.qq.com' }
+        const out = { ok: true, channelsVersion: version, integration: integ, setupDocs: QQ_SETUP_DOCS, platform: 'https://q.qq.com' }
         if (integ.loaded && integ.enabled !== false) {
           const [bind, config] = await Promise.all([rpc('bind', 'bind.state', {}), rpc('config', 'config.get', {})])
           out.bind = bind.ok ? stripSecrets(bind.value) : null

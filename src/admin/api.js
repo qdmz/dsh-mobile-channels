@@ -7,7 +7,7 @@ import { GATEWAY_API_VERSION, splitSensitiveConfig } from '../core/gateway.js'
 
 export const BASE = '/api/dsh-channels'
 
-export const FEATURES = ['qr-login', 'qr-pin', 'pair-code', 'allowlist', 'sessions', 'logs', 'push', 'media-in', 'media-out', 'approvals', 'integrations', 'wechat-window', 'approval-buttons', 'proxy']
+export const FEATURES = ['qr-login', 'qr-pin', 'pair-code', 'allowlist', 'sessions', 'logs', 'push', 'media-in', 'media-out', 'approvals', 'integrations', 'wechat-window', 'approval-buttons', 'proxy', 'qqbot-config']
 
 export function createAdminHandler ({ gateway, mode, version, name = 'dsh-mobile-channels', token = null, integrations = () => ({}), runtime = () => ({}) }) {
   return async function handle (req, res) {
@@ -43,6 +43,8 @@ export function createAdminHandler ({ gateway, mode, version, name = 'dsh-mobile
       if (seg[1] === 'integrations' && method === 'GET') {
         const integ = integrations()
         if (!seg[2]) return send(res, 200, { ok: true, integrations: integ })
+        // 子路径（如 qqbot/status）由集成自己的处理器负责（插件模式下先于本处理器）；走到这里说明当前形态没有它。
+        if (seg[3]) return send(res, 404, err('not-found', `未知接口 ${method} ${p}`))
         if (!integ[seg[2]]) return send(res, 404, err('not-found', `未知集成 ${seg[2]}`))
         return send(res, 200, { ok: true, integration: integ[seg[2]] })
       }

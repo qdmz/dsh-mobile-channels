@@ -8,7 +8,7 @@
 #   --profile <name>      装进哪个 DSH profile；可用逗号写多个（web,mobile）。默认 auto：
 #                         自动找出装了 dsh-mobile-plugin 的 profile（DSH_HOME/profiles/*）以及正在运行的 DSH 用的 profile，
 #                         全部装上；一个都找不到才退回 web。桌面版 profile 是 desktop（需先完全退出桌面版）
-#   --version <x.y.z>     安装的版本（默认 0.2.2）
+#   --version <x.y.z>     安装的版本（默认 0.2.3）
 #   --from <spec>         自定义来源：本地 .tgz 路径、.tgz 的 URL，或 git URL（默认 GitHub Release 里的 tgz）
 #   --daemon              守护进程形态：通道长连接跑在 systemd --user 服务里，DSH 插件只开会话桥
 #   --port <n>            守护进程管理口（默认 18790，只绑 127.0.0.1）
@@ -17,12 +17,16 @@
 #                         嵌入模式请在 App 的 Telegram 通道里填「代理」
 #   --uninstall           卸载（默认从所有装过本插件的 profile 卸掉，并删掉自登记链接；保留状态目录）
 #   --dry-run             只打印检测结果和将执行的命令
+#
+# 移动宿主在 profile 外运行（例如 /opt/dsh-mobile/host.js + systemd 服务 dsh-host）时：脚本读宿主进程 / systemd 单元的
+# DSH_MOBILE_PROFILE_NODE_MODULES、DSH_MOBILE_PROFILE、DSH_HOME，装进宿主真正加载、且移动端插件扫描的那个 profile；
+# 没设 DSH_MOBILE_PROFILE_NODE_MODULES 时打印一条 systemd drop-in 修复命令（脚本不改系统服务）。重复运行是幂等的。
 #   -h, --help
 set -euo pipefail
 
 REPO="qdmz/dsh-mobile-channels"
 PKG="dsh-mobile-channels"
-VERSION="0.2.2"
+VERSION="0.2.3"
 PROFILE="auto"
 DRY=0
 FROM=""
@@ -52,17 +56,17 @@ while [ $# -gt 0 ]; do
     --telegram-proxy=*) TG_PROXY="${1#*=}" ;;
     --uninstall) UNINSTALL=1 ;;
     --dry-run) DRY=1 ;;
-    -h|--help) sed -n '2,24p' "$0" 2>/dev/null || true; exit 0 ;;
+    -h|--help) sed -n '2,28p' "$0" 2>/dev/null || true; exit 0 ;;
     *) die "未知参数：$1（--help 查看用法）" ;;
   esac
   shift
 done
 
-[ "$(id -u)" = "0" ] && [ -z "${DSH_CHANNELS_ALLOW_ROOT:-}" ] && die "请用运行 DSH 的普通用户执行（不要 sudo）。插件装在该用户的 DSH profile 里。"
 
 TGZ_URL="https://github.com/${REPO}/releases/download/v${VERSION}/${PKG}-${VERSION}.tgz"
 SPEC="${FROM:-$TGZ_URL}"
 DSH_HOME_DIR="${DSH_HOME:-$HOME/.dsh}"
+DSH_HOME_FROM_ENV="${DSH_HOME:+1}"
 PROFILES_ROOT="$DSH_HOME_DIR/profiles"
 PROFILE_DIR=""; PATCH_FILE=""   # 由 use_profile 设置
 use_profile() { PROFILE_DIR="$PROFILES_ROOT/$1"; PATCH_FILE="$PROFILE_DIR/cordis.patch.yml"; }
@@ -120,25 +124,166 @@ running_profiles() {
     process.stdout.write([...out].join("\n"))
   ' "$PROFILES_ROOT" 2>/dev/null || true
 }
-# 移动端插件以「源码树直挂」（不在任何 profile 里）方式运行：这时它没有外壳运行时，任何第三方数据服务都登记不了。
-mobile_outside_profile() {
-  command -v ps >/dev/null || return 0
-  ps -eo args= 2>/dev/null | grep -E 'dsh-mobile-plugin/host\.js' | grep -v '/profiles/[^/ ]*/node_modules/dsh-mobile-plugin/' | head -n 1 || true
-}
 uniq_lines() { awk 'NF && !seen[$0]++'; }
+
+# ── 移动宿主（dsh-mobile-plugin 的 host.js）检测 ──
+# 典型布局：
+#   a) profile 里的移动端插件：~/.dsh/profiles/mobile/node_modules/dsh-mobile-plugin/host.js
+#   b) 移动端插件放在 profile 外（例如 /opt/dsh-mobile/host.js，systemd 服务 dsh-host），
+#      并用环境变量 DSH_MOBILE_PROFILE_NODE_MODULES=<DSH_HOME>/profiles/<名字>/node_modules 告诉它去哪个目录找第三方服务。
+#      这时本插件必须装进那个 profile；没设这个变量时它只扫自己包外面的目录，App 会一直 service-unknown。
+# 信息来源：/proc/<pid>/cmdline + cwd + environ（同用户可读）、/proc/<pid>/cgroup 里的 systemd 单元、
+#           systemctl show <单元> -p Environment / EnvironmentFiles（读不到进程环境时），以及本 shell 自己的环境变量。
+# 输出「键<TAB>值」行：HOST（每个宿主一行描述）、TARGET <home>|<profile>、LINKDIR <目录>、UNIT <单元>|<system|user>、
+#                       NEEDENV <单元或 pid>|<建议的 DSH_MOBILE_PROFILE_NODE_MODULES>、ROOTHOST 1、RUNNING <profile>
+detect_hosts() {
+  node - "$DSH_HOME_DIR" "${DSH_CHANNELS_PROC_ROOT:-/proc}" "${DSH_CHANNELS_SYSTEMCTL:-systemctl}" <<'JS' 2>/dev/null || true
+const fs = require('fs'); const path = require('path'); const cp = require('child_process')
+const [defHome, procRoot, systemctl] = process.argv.slice(2)
+const out = []; const emit = (k, v) => out.push(`${k}\t${v}`)
+const read = (f) => { try { return fs.readFileSync(f, 'utf8') } catch { return null } }
+const pkgName = (dir) => { try { return JSON.parse(fs.readFileSync(path.join(dir, 'package.json'), 'utf8')).name } catch { return null } }
+const parseEnvText = (t, into) => {   // systemd Environment= 值：空格分隔，可带引号
+  if (!t) return into
+  for (const m of t.matchAll(/(?:"([^"]*)"|'([^']*)'|(\S+))/g)) {
+    const kv = m[1] ?? m[2] ?? m[3]; const i = kv.indexOf('=')
+    if (i > 0) into[kv.slice(0, i)] = kv.slice(i + 1)
+  }
+  return into
+}
+const parseEnvFile = (t, into) => {
+  if (!t) return into
+  for (const line of t.split('\n')) {
+    const m = line.match(/^\s*(?:export\s+)?([A-Za-z_][A-Za-z0-9_]*)=(.*)$/)
+    if (m) into[m[1]] = m[2].trim().replace(/^(['"])(.*)\1$/, '$2')
+  }
+  return into
+}
+const sysShow = (unit, scope, prop) => {
+  try {
+    const args = [...(scope === 'user' ? ['--user'] : []), 'show', unit, '-p', prop, '--value']
+    return cp.execFileSync(systemctl, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'], timeout: 4000 }).trim()
+  } catch { return '' }
+}
+const unitEnv = (unit, scope) => {
+  const env = parseEnvText(sysShow(unit, scope, 'Environment'), {})
+  for (const line of sysShow(unit, scope, 'EnvironmentFiles').split('\n')) {
+    const f = line.trim().split(/\s+\(/)[0]; if (f) parseEnvFile(read(f), env)
+  }
+  return env
+}
+const profileOf = (nm) => {   // <home>/profiles/<name>/node_modules → [home, name]
+  if (!nm) return null
+  const n = path.resolve(nm).replace(/\/+$/, '')
+  if (path.basename(n) !== 'node_modules') return null
+  const pdir = path.dirname(n)
+  if (path.basename(path.dirname(pdir)) !== 'profiles') return null
+  return [path.dirname(path.dirname(pdir)), path.basename(pdir)]
+}
+const hosts = []; const running = new Set()
+let pids = []
+try { pids = fs.readdirSync(procRoot).filter((x) => /^\d+$/.test(x)) } catch {}
+for (const pid of pids) {
+  const raw = read(path.join(procRoot, pid, 'cmdline')); if (!raw) continue
+  const args = raw.split('\0').filter(Boolean); if (!args.length) continue
+  let cwd = null; try { cwd = fs.readlinkSync(path.join(procRoot, pid, 'cwd')) } catch {}
+  const env = parseEnvFile(null, {})
+  const envRaw = read(path.join(procRoot, pid, 'environ'))
+  const envReadable = envRaw !== null
+  if (envRaw) for (const kv of envRaw.split('\0')) { const i = kv.indexOf('='); if (i > 0) env[kv.slice(0, i)] = kv.slice(i + 1) }
+  // dsh CLI：dsh <profile> / dsh --profile <name>
+  const ci = args.findIndex((x) => /(^|\/)dsh$/.test(x) || /@deepseek-ai\/dsh\/lib\/bin\.js$/.test(x))
+  if (ci >= 0 && args[ci + 1] !== 'plugin') {
+    const p = args.indexOf('--profile', ci)
+    const name = p > 0 ? args[p + 1] : (args.slice(ci + 1).find((x) => !x.startsWith('-')) || '')
+    const home = env.DSH_HOME || defHome
+    if (/^[A-Za-z0-9._-]+$/.test(name) && fs.existsSync(path.join(home, 'profiles', name))) running.add(`${home}|${name}`)
+  }
+  // 移动宿主：某个参数是 host.js，且它所在包的 package.json 名为 dsh-mobile-plugin
+  for (const a of args) {
+    if (!/(^|\/)host\.(c|m)?js$/.test(a)) continue
+    const abs = path.isAbsolute(a) ? a : (cwd ? path.resolve(cwd, a) : null)
+    const dir = abs ? path.dirname(abs) : null
+    if (!(dir && pkgName(dir) === 'dsh-mobile-plugin') && !/dsh-mobile-plugin\/host\.(c|m)?js$/.test(a)) continue
+    const cg = read(path.join(procRoot, pid, 'cgroup')) || ''
+    const um = cg.match(/\/user@\d+\.service\/(?:[^\n]*\/)?([^/\n]+\.service)/) || null
+    const sm = um ? null : cg.match(/\/system\.slice\/(?:[^\n]*\/)?([^/\n]+\.service)/)
+    const unit = um ? um[1] : sm ? sm[1] : null
+    const scope = um ? 'user' : 'system'
+    let e = env; let envSource = envReadable ? 'process' : null
+    if (!envReadable && unit) { e = unitEnv(unit, scope); envSource = 'systemd' }
+    const st = read(path.join(procRoot, pid, 'status')) || ''
+    const uid = (st.match(/^Uid:\s+(\d+)/m) || [])[1] ?? null
+    hosts.push({ pid, dir: dir || path.dirname(a), unit, scope, envSource, uid, env: e })
+    break
+  }
+}
+// 没找到进程时也看一眼常见单元名（服务停着 / /proc 不可读的平台）
+if (!hosts.length) {
+  for (const [unit, scope] of [['dsh-host.service', 'system'], ['dsh-host.service', 'user'], ['dsh-mobile.service', 'system'], ['dsh-mobile.service', 'user']]) {
+    const exec = sysShow(unit, scope, 'ExecStart'); if (!exec || !/host\.(c|m)?js/.test(exec)) continue
+    const m = exec.match(/path=(\S+)/) ; const argv = exec.match(/argv\[\]=([^;]*)/)
+    const hostArg = ((argv && argv[1]) || '').split(/\s+/).find((x) => /host\.(c|m)?js$/.test(x)) || (m && m[1]) || ''
+    hosts.push({ pid: null, dir: hostArg ? path.dirname(hostArg) : '?', unit, scope, envSource: 'systemd', uid: null, env: unitEnv(unit, scope) })
+    break
+  }
+}
+const self = process.env.DSH_MOBILE_PROFILE_NODE_MODULES
+for (const h of hosts) {
+  const home = h.env.DSH_HOME || (h.uid === '0' ? '/root/.dsh' : defHome)
+  const prof = h.env.DSH_MOBILE_PROFILE || 'mobile'
+  const nm = h.env.DSH_MOBILE_PROFILE_NODE_MODULES || null
+  const inProfile = /\/profiles\/[^/]+\/node_modules\/dsh-mobile-plugin$/.test(path.resolve(h.dir)) || /\/\.pnpm\//.test(h.dir)
+  emit('HOST', `pid ${h.pid ?? '-'}${h.unit ? `，服务 ${h.unit}${h.scope === 'user' ? '（--user）' : ''}` : ''}，目录 ${h.dir}${nm ? `，DSH_MOBILE_PROFILE_NODE_MODULES=${nm}` : ''}${h.envSource === 'systemd' ? '（取自 systemd 配置）' : h.envSource ? '' : '（读不到进程环境）'}`)
+  if (h.unit) emit('UNIT', `${h.unit}|${h.scope}`)
+  if (h.uid === '0') emit('ROOTHOST', '1')
+  const pr = profileOf(nm)
+  if (pr) emit('TARGET', `${pr[0]}|${pr[1]}`)
+  else if (nm) { emit('TARGET', `${home}|${prof}`); emit('LINKDIR', path.resolve(nm)) }   // 自定义扫描目录：装进 profile，再在扫描目录放链接
+  else {
+    emit('TARGET', `${home}|${prof}`)       // 宿主加载的 profile（DSH_MOBILE_PROFILE，默认 mobile）
+    if (!inProfile) emit('NEEDENV', `${h.unit || 'pid ' + h.pid}|${path.join(home, 'profiles', prof, 'node_modules')}`)
+  }
+}
+if (self) { const pr = profileOf(self); if (pr) emit('TARGET', `${pr[0]}|${pr[1]}`); else emit('LINKDIR', path.resolve(self)) }
+for (const r of running) emit('RUNNING', r)
+process.stdout.write(out.join('\n') + (out.length ? '\n' : ''))
+JS
+}
+pick() { printf '%s\n' "$DETECT" | awk -F '\t' -v k="$1" '$1 == k { print $2 }' | uniq_lines; }
+
+DETECT="$(detect_hosts)"
+LINK_DIRS="$(pick LINKDIR)"
+HOST_UNITS="$(pick UNIT)"
+NEED_ENV="$(pick NEEDENV)"
+if [ -n "$(pick HOST)" ]; then
+  say "检测到移动宿主（dsh-mobile-plugin）："
+  pick HOST | while IFS= read -r l; do say "  · $l"; done
+fi
+# 宿主用的 DSH_HOME 与本 shell 不同（例如服务设了 DSH_HOME）：跟随宿主（没显式设 DSH_HOME 时）。
+HOST_HOMES="$( (pick TARGET; pick RUNNING) | cut -d'|' -f1 | uniq_lines)"
+if [ -z "$DSH_HOME_FROM_ENV" ] && [ "$(printf '%s\n' "$HOST_HOMES" | grep -c .)" = "1" ] && [ "$HOST_HOMES" != "$DSH_HOME_DIR" ]; then
+  say "宿主使用的 DSH 数据目录是 $HOST_HOMES（不是 $DSH_HOME_DIR），按宿主的来。"
+  DSH_HOME_DIR="$HOST_HOMES"; PROFILES_ROOT="$DSH_HOME_DIR/profiles"; export DSH_HOME="$DSH_HOME_DIR"
+fi
+
+if [ "$(id -u)" = "0" ] && [ -z "${DSH_CHANNELS_ALLOW_ROOT:-}" ] && [ -z "$(pick ROOTHOST)" ]; then
+  die "请用运行 DSH 的普通用户执行（不要 sudo）。插件装在该用户的 DSH profile 里。（宿主确实以 root 运行时可加 DSH_CHANNELS_ALLOW_ROOT=1）"
+fi
+if [ "$(id -u)" != "0" ] && [ -n "$(pick ROOTHOST)" ]; then
+  say "注意：移动宿主以 root 运行，它的 profile 在 root 的 DSH 数据目录里；若下面安装报权限错误，请用 sudo -E bash 重跑（脚本会自动放行 root）。"
+fi
 
 if [ "$PROFILE" = "auto" ]; then
   WITH_MOBILE="$(profiles_with dsh-mobile-plugin | uniq_lines)"
-  RUNNING="$(running_profiles | uniq_lines)"
-  TARGETS="$(printf '%s\n%s\n' "$WITH_MOBILE" "$RUNNING" | uniq_lines)"
+  FROM_HOSTS="$( (pick TARGET; pick RUNNING) | awk -F'|' -v h="$DSH_HOME_DIR" '$1 == h { print $2 }' | uniq_lines)"
+  if [ -d "${DSH_CHANNELS_PROC_ROOT:-/proc}/1" ]; then PS_RUNNING=""; else PS_RUNNING="$(running_profiles)"; fi   # 没有 /proc 的平台才退回 ps
+  RUNNING="$(printf '%s\n%s\n' "$PS_RUNNING" "$FROM_HOSTS" | uniq_lines)"
+  TARGETS="$(printf '%s\n%s\n' "$FROM_HOSTS" "$WITH_MOBILE" | uniq_lines)"
+  TARGETS="$(printf '%s\n%s\n' "$TARGETS" "$RUNNING" | uniq_lines)"
   say "DSH 数据目录：$DSH_HOME_DIR"
   say "装了 dsh-mobile-plugin 的 profile：$( [ -n "$WITH_MOBILE" ] && echo $WITH_MOBILE | tr ' ' ',' || echo 无)"
-  say "正在运行的 DSH 用的 profile：$( [ -n "$RUNNING" ] && echo $RUNNING | tr ' ' ',' || echo 未检测到)"
-  OUTSIDE="$(mobile_outside_profile)"
-  if [ -n "$OUTSIDE" ]; then
-    say "注意：发现移动端插件以源码树方式运行（$OUTSIDE）。这种方式没有插件外壳，App 访问任何第三方服务都会是 service-unknown。"
-    say "      请先把它装进 profile：dsh plugin --profile mobile add dsh-mobile-plugin，再用 profile 里的那份启动。"
-  fi
+  say "正在运行的 DSH / 移动宿主用的 profile：$( [ -n "$RUNNING" ] && echo $RUNNING | tr ' ' ',' || echo 未检测到)"
   if [ -z "$TARGETS" ]; then
     TARGETS="web"
     say "没检测到移动端插件所在的 profile，按默认装进 web。若你的 DSH 用别的 profile，请加 --profile <名字> 重跑。"
@@ -189,6 +334,7 @@ if [ "$UNINSTALL" = "1" ]; then
     fi
     [ "$DRY" = "1" ] || strip_patch
   done
+  for d in $LINK_DIRS; do [ -L "$d/$PKG" ] && { say "删除扫描目录里的链接 $d/$PKG"; run rm -f "$d/$PKG"; }; done
   # 其它 profile 里本插件运行时自建的链接
   if [ -d "$PROFILES_ROOT" ]; then
     for l in "$PROFILES_ROOT"/*/node_modules/"$PKG"; do [ -L "$l" ] && { say "删除自登记链接 $l"; run rm -f "$l"; }; done
@@ -243,6 +389,32 @@ if [ "$PROFILE" = "auto" ]; then
   done
 fi
 PROFILE="$FIRST_PROFILE"; use_profile "$PROFILE"
+
+# 移动宿主用 DSH_MOBILE_PROFILE_NODE_MODULES 指到了一个不是 profile 的目录：在那里放一个指向已装插件的链接，
+# 移动端插件每次请求都重扫该目录，链接即时生效（与插件运行时的自登记相同；已有真实目录则不动）。
+for d in $LINK_DIRS; do
+  [ -f "$d/$PKG/package.json" ] && [ ! -L "$d/$PKG" ] && { say "扫描目录 $d 里已有 $PKG（真实目录），不动它"; continue; }
+  say "在移动宿主的扫描目录放链接：$d/$PKG → $PROFILE_DIR/node_modules/$PKG"
+  run mkdir -p "$d"; run ln -sfn "$PROFILE_DIR/node_modules/$PKG" "$d/$PKG" || say "  ✗ 建链接失败（权限？）——可手动执行：ln -sfn $PROFILE_DIR/node_modules/$PKG $d/$PKG"
+done
+
+# 移动宿主在 profile 外运行、又没设 DSH_MOBILE_PROFILE_NODE_MODULES：插件会被加载，但移动端插件看不见它（App 显示 service-unknown）。
+# 本脚本不改系统服务（不需要 root），只给出确切的修复命令；已经设好的（比如之前手工加过）会被识别，不会重复提示。
+if [ -n "$NEED_ENV" ]; then
+  printf '%s
+' "$NEED_ENV" | while IFS='|' read -r who nm; do
+    say "注意：移动宿主（$who）在 profile 外运行，且没设 DSH_MOBILE_PROFILE_NODE_MODULES，App 会找不到本插件（service-unknown）。"
+    case "$who" in
+      *.service)
+        say "  修复（一次即可，之后升级不用再做）："
+        say "    sudo mkdir -p /etc/systemd/system/$who.d"
+        say "    printf '[Service]\\nEnvironment=DSH_MOBILE_PROFILE_NODE_MODULES=$nm\\n' | sudo tee /etc/systemd/system/$who.d/dsh-channels.conf"
+        say "    sudo systemctl daemon-reload && sudo systemctl restart ${who%.service}"
+        say "  （用户级服务把路径换成 ~/.config/systemd/user/$who.d/ 并去掉 sudo、加 --user）" ;;
+      *) say "  修复：启动移动宿主前 export DSH_MOBILE_PROFILE_NODE_MODULES=$nm" ;;
+    esac
+  done
+fi
 [ "$DRY" = "1" ] && { say "dry-run 结束（未做任何改动）"; exit 0; }
 
 if [ "$DAEMON" = "1" ]; then
@@ -284,6 +456,15 @@ ENV
   fi
 fi
 
-say "完成。请重启 DSH（用你平时启动它的那条命令，例如 dsh web / 移动宿主服务）让插件生效，然后在 App「消息通道」点「重新检测」。"
+RESTART_HINT=""
+for u in $HOST_UNITS; do
+  n="${u%%|*}"; n="${n%.service}"
+  case "$u" in *"|user") RESTART_HINT="$RESTART_HINT systemctl --user restart $n；" ;; *) RESTART_HINT="$RESTART_HINT sudo systemctl restart $n；" ;; esac
+done
+if [ -n "$RESTART_HINT" ]; then
+  say "完成。请重启移动宿主让插件生效：$RESTART_HINT 然后在 App「消息通道」下拉刷新 / 点「重新检测」。"
+else
+  say "完成。请重启 DSH（用你平时启动它的那条命令，例如 dsh web / 移动宿主服务）让插件生效，然后在 App「消息通道」点「重新检测」。"
+fi
 say "仍显示 service-unknown？见 README「排错」一节（https://github.com/$REPO#排错）。"
 say "然后在手机 DSH App「消息通道」里添加飞书 / 企业微信 / 微信 ClawBot / 钉钉 / Telegram（中国大陆服务器的 Telegram 要填代理）；QQ 用腾讯官方插件（dsh plugin --profile $PROFILE add @tencent-connect/dsh-qqbot），装好后在 App「消息通道 → QQ 机器人」扫码或填 AppID 绑定"

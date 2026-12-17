@@ -22,11 +22,11 @@ POST /api/mobile/v1/extension/data          （v2 加密信封，需已配对设
 
 ```json
 {
-  "ok": true, "name": "dsh-mobile-channels", "version": "0.2.2", "apiVersion": 1, "mode": "embedded | bridge | daemon",
+  "ok": true, "name": "dsh-mobile-channels", "version": "0.2.3", "apiVersion": 1, "mode": "embedded | bridge | daemon",
   "kinds": [ { "kind": "wechat", "label": "微信 ClawBot", "maturity": "stable|beta|skeleton|external", "login": "qr|credentials|both|external",
                "capabilities": { "text": true, "image": true, "file": true, "voice": true, "video": true, "stream": false, "typing": true, "proactive": true, "group": false, "window": "24h", "approvalButtons": false, "proxy": false },
                "external": { "package": "@tencent-connect/dsh-qqbot", "integration": "qqbot" } } ],
-  "features": ["qr-login","qr-pin","pair-code","allowlist","sessions","logs","push","media-in","media-out","approvals","integrations","wechat-window","approval-buttons","proxy"],
+  "features": ["qr-login","qr-pin","pair-code","allowlist","sessions","logs","push","media-in","media-out","approvals","integrations","wechat-window","approval-buttons","proxy","qqbot-config"],
   "integrations": { "qqbot": { "state": "not-installed", "installed": false, "enabled": false, "version": null } },
   "approvals": { "mode": "im", "timeoutMs": 600000, "pending": 0 },
   "instance": { "state": "active | standby | starting", "pid": 1234, "profile": "mobile", "holder": { "pid": 999, "profile": "web", "startedAt": 0 } },
@@ -133,7 +133,7 @@ Telegram 的审批提示带内联按钮（callback_data `dshap:approve|reject:<i
 | POST `/push` | `{channel, target:{userId|chatId|openId}, text}`；微信 target 可省略（= 主人）；钉钉 / Telegram 见上表 |
 | GET `/integrations` · `/integrations/qqbot` | QQ 官方插件状态与安装命令 |
 
-### QQ 官方插件配置（0.2.2+，嵌入 / bridge 模式）
+### QQ 官方插件配置（0.2.2+，嵌入 / bridge 模式；0.2.3 起 `features` 含 `qqbot-config`，status 带 `channelsVersion`）
 
 经官方插件 `@tencent-connect/dsh-qqbot` 自己注册在 DSH 上的 RPC（`/api/dsh-qqbot/{bind,config,account}`），请求带调用方的 DSH 会话 cookie 原样转发；官方插件写入它自己所在 profile 的 `cordis.patch.yml` 并热重载，无需重启。任何返回都剔除 secret/token/password 字段。
 

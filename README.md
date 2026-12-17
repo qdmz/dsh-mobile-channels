@@ -41,17 +41,17 @@ DSH 要执行需要审批的工具时，在 IM 里回复「同意 / 拒绝」（
 
 ```sh
 # 推荐：一键脚本（自动找出装了移动端插件的 profile 和正在运行的 DSH 用的 profile，全部装上）
-curl -fsSL https://github.com/qdmz/dsh-mobile-channels/releases/download/v0.2.2/install.sh | bash
+curl -fsSL https://github.com/qdmz/dsh-mobile-channels/releases/latest/download/install.sh | bash
 
 # 手动：先查移动端插件在哪个 profile（profiles/ 后面那一段就是名字），再装进去
 ls -d ~/.dsh/profiles/*/node_modules/dsh-mobile-plugin
-dsh plugin --profile <名字> add https://github.com/qdmz/dsh-mobile-channels/releases/download/v0.2.2/dsh-mobile-channels-0.2.2.tgz --config.strict-dep-builds=false
+dsh plugin --profile <名字> add https://github.com/qdmz/dsh-mobile-channels/releases/download/v0.2.3/dsh-mobile-channels-0.2.3.tgz --config.strict-dep-builds=false
 
 # 可选：守护进程形态（通道跑在 systemd --user 服务里，只绑 127.0.0.1:18790）
-curl -fsSL https://github.com/qdmz/dsh-mobile-channels/releases/download/v0.2.2/install.sh | bash -s -- --daemon
+curl -fsSL https://github.com/qdmz/dsh-mobile-channels/releases/latest/download/install.sh | bash -s -- --daemon
 ```
 
-GitHub Release 下载慢时，脚本也可以从 `https://cdn.jsdelivr.net/gh/qdmz/dsh-mobile-channels@v0.2.2/install.sh` 或 `https://raw.githubusercontent.com/qdmz/dsh-mobile-channels/v0.2.2/install.sh` 取（插件包本身仍从 Release 下载，可用 `--from <本地tgz>` 指定）。
+GitHub Release 下载慢时，脚本也可以从 `https://cdn.jsdelivr.net/gh/qdmz/dsh-mobile-channels@v0.2.3/install.sh` 或 `https://raw.githubusercontent.com/qdmz/dsh-mobile-channels/v0.2.3/install.sh` 取（插件包本身仍从 Release 下载，可用 `--from <本地tgz>` 指定）。
 
 `--config.strict-dep-builds=false`：较新的 pnpm（实测 12.x）会因飞书 SDK 依赖 protobufjs 的构建脚本被忽略而报 `ERR_PNPM_IGNORED_BUILDS`，DSH 随后不会把插件登记进 profile；这个参数关掉该严格检查（protobufjs 的脚本不是必需的）。
 
@@ -65,7 +65,7 @@ GitHub Release 下载慢时，脚本也可以从 `https://cdn.jsdelivr.net/gh/qd
 - 自登记：插件被加载后，若发现移动端插件扫描的 `node_modules` 里没有自己（例如经 `--patch` 从别处挂进来），会在那里建一个指向自己的符号链接，移动端插件下次请求就能看到，不用重启。
 - 单实例：同一台机器上多个 DSH 进程都装了本插件时，只有一个进程连 IM（锁文件 `~/.dsh/dsh-mobile-channels/instance.lock`），其余进程的管理接口回 `503 standby` 并说明是哪个进程在跑；那个进程退出后 30 秒内自动接管。
 
-卸载：`curl -fsSL https://github.com/qdmz/dsh-mobile-channels/releases/download/v0.2.2/install.sh | bash -s -- --uninstall`（从所有装过的 profile 卸掉，并删自登记链接），或 `dsh plugin --profile <名字> remove dsh-mobile-channels`。状态目录 `~/.dsh/dsh-mobile-channels` 保留，不需要可手动删除。
+卸载：`curl -fsSL https://github.com/qdmz/dsh-mobile-channels/releases/latest/download/install.sh | bash -s -- --uninstall`（从所有装过的 profile 卸掉，并删自登记链接），或 `dsh plugin --profile <名字> remove dsh-mobile-channels`。状态目录 `~/.dsh/dsh-mobile-channels` 保留，不需要可手动删除。
 
 ## 排错
 
@@ -75,7 +75,7 @@ GitHub Release 下载慢时，脚本也可以从 `https://cdn.jsdelivr.net/gh/qd
 
 1. 插件装进了 DSH 没在用的 profile（最常见：按旧说明装进了 `web`，而 DSH 跑的是 `mobile` / `desktop` / 其它 profile）。App 1.0.11 起会区分「没加载」和「已加载但没登记」。
 2. 装好后没重启 DSH。
-3. 移动端插件是「源码树直挂」方式运行（例如直接 `node …/dsh-mobile-plugin/host.js`，而 profile 里没装它）：这种方式没有插件外壳，任何第三方服务都登记不了，需要先 `dsh plugin --profile mobile add dsh-mobile-plugin` 再用 profile 里的那份启动。
+3. 移动端插件放在 profile 外运行（例如 `/opt/dsh-mobile/host.js`，systemd 服务 `dsh-host`）：它默认只扫自己包外面的目录，看不到 profile 里装的第三方插件。见下面「移动宿主在 profile 外（/opt/dsh-mobile）」。
 
 检查：
 
@@ -83,10 +83,25 @@ GitHub Release 下载慢时，脚本也可以从 `https://cdn.jsdelivr.net/gh/qd
 ls -d ~/.dsh/profiles/*/node_modules/dsh-mobile-plugin     # 移动端插件在哪个 profile
 ls -d ~/.dsh/profiles/*/node_modules/dsh-mobile-channels   # 本插件在哪个 profile（两者要有交集）
 ps -eo args | grep -E 'dsh|host\.js' | grep -v grep       # DSH 实际用哪个 profile 启动
-curl -fsSL https://github.com/qdmz/dsh-mobile-channels/releases/download/v0.2.2/install.sh | bash -s -- --dry-run   # 看脚本的检测结果
+curl -fsSL https://github.com/qdmz/dsh-mobile-channels/releases/latest/download/install.sh | bash -s -- --dry-run   # 看脚本的检测结果
 ```
 
 修复：执行一键脚本（或手动 `dsh plugin --profile <移动端插件所在 profile> add …tgz`），重启 DSH，在 App 里点「重新检测」。
+
+**移动宿主在 profile 外（例如 `/opt/dsh-mobile`，服务 `dsh-host`）**
+
+这种布局里 DSH 加载的是 `$DSH_HOME/profiles/<DSH_MOBILE_PROFILE，默认 mobile>` 里的插件，但移动端插件找第三方服务的目录由环境变量 `DSH_MOBILE_PROFILE_NODE_MODULES` 决定，没设时是它自己包外面的目录。做法：
+
+1. 给服务加一次环境变量（之后升级不用再做）：
+   ```sh
+   sudo mkdir -p /etc/systemd/system/dsh-host.service.d
+   printf '[Service]\nEnvironment=DSH_MOBILE_PROFILE_NODE_MODULES=/home/<用户>/.dsh/profiles/mobile/node_modules\n' | sudo tee /etc/systemd/system/dsh-host.service.d/dsh-channels.conf
+   sudo systemctl daemon-reload
+   ```
+2. 以服务的运行用户执行一键脚本。0.2.3 起脚本会读宿主进程（或 systemd 单元 `Environment=` / `EnvironmentFile=`）里的 `DSH_MOBILE_PROFILE_NODE_MODULES`、`DSH_MOBILE_PROFILE`、`DSH_HOME`，直接装进那个 profile；变量没设时打印上面这条修复命令；变量指向的不是 profile 目录时，装进 profile 后再在那个目录放一个链接。已经手工设过变量的宿主重跑脚本也不会重复改动。
+3. `sudo systemctl restart dsh-host`，App 里点「重新检测」。
+
+**QQ 机器人页只显示「已加载，但还没配置 AppID / AppSecret」，没有二维码和填写框**：服务器上的本插件早于 0.2.2（或升级后还没重启 DSH），没有 QQ 配置接口。执行一键脚本升级到最新版并重启 DSH。App 1.0.12 起会直接显示「需升级」和升级命令。
 
 **`HTTP 404 · not-found` / `upstream-unreachable`**：服务登记上了，但插件路由不在——多半是装好后没重启 DSH，或守护进程形态的服务没在跑（`systemctl --user status dsh-mobile-channels`）。
 
@@ -183,7 +198,7 @@ curl -fsSL https://github.com/qdmz/dsh-mobile-channels/releases/download/v0.2.2/
 dsh plugin --profile <移动端插件所在 profile，通常与本插件相同> add @tencent-connect/dsh-qqbot
 ```
 
-装完重启 DSH。**0.2.2 起可以直接在手机 App「消息通道 → QQ 机器人」里配置**（需 App 1.0.11+）：
+装完重启 DSH。**0.2.2 起可以直接在手机 App「消息通道 → QQ 机器人」里配置**（需 App 1.0.11+，建议 1.0.12+）：
 
 - **扫码绑定（推荐）**：官方插件向 QQ 申请绑定二维码，App 在手机上画出来，用手机 QQ 扫码确认即自动创建并绑定机器人，凭据由官方插件保存；
 - **手动填写**：在 [QQ 开放平台](https://q.qq.com) 创建机器人，「开发设置」里复制 AppID / AppSecret 填进去（AppSecret 只写，任何接口都不回传）；上线前在「沙箱配置」里加入自己的 QQ 或测试群；

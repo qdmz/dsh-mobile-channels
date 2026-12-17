@@ -8,7 +8,7 @@ function mockHost ({ loaded = true } = {}) {
   const calls = []
   let state = { bound: false, appId: '', access: { c2cMode: 'open', c2cAllow: [], groupMode: 'open', groupAllow: [], commandMode: 'open' }, requireMention: true }
   const detect = () => ({ id: 'qqbot', installed: true, loaded, enabled: true, state: loaded ? (state.bound ? 'active' : 'needs-config') : 'installed-not-loaded', profile: 'web', runningProfile: 'mobile', install: { command: 'dsh plugin --profile mobile add @tencent-connect/dsh-qqbot' } })
-  const handle = createQqbotHandler({ detect })
+  const handle = createQqbotHandler({ detect, version: '9.9.9' })
   const srv = http.createServer(async (req, res) => {
     if (req.url.startsWith('/api/dsh-qqbot/')) {
       let b = ''; for await (const c of req) b += c
@@ -44,6 +44,7 @@ test('QQ 官方插件：状态 / 手动凭据（只写）/ 配置 / 配对码 / 
     let s = await j(await fetch(`${base}/status`, { headers: H }))
     assert.equal(s.body.bind.phase, 'waiting')
     assert.equal(s.body.configurable, true)
+    assert.equal(s.body.channelsVersion, '9.9.9')
     assert.equal(s.body.config.appSecret, undefined)
     assert.equal(calls[0].cookie, 'dsh=sess')
     assert.equal(calls[0].ct, 'application/json')

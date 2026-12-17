@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.3 — 2026-12-17
+
+移动宿主在 profile 外（/opt/dsh-mobile）的安装支持；App 能可靠判断是否需要升级 / Install support for a mobile host living outside a profile; reliable upgrade detection for the app.
+
+- `install.sh`：检测移动宿主进程（`host.js` 所在包为 dsh-mobile-plugin，不再要求路径里带 `dsh-mobile-plugin`，`/opt/dsh-mobile/host.js` 也能认出），读它的 `DSH_MOBILE_PROFILE_NODE_MODULES` / `DSH_MOBILE_PROFILE` / `DSH_HOME`（进程环境读不到时取 systemd 单元的 `Environment=` / `EnvironmentFile=`），装进宿主真正加载、移动端插件也会扫描的 profile；宿主的 `DSH_HOME` 与当前 shell 不同时跟随宿主；变量指向非 profile 目录时在那里放链接；没设变量时打印 systemd drop-in 修复命令（不改系统服务）；重启提示用检测到的单元名（如 `sudo systemctl restart dsh-host`）；宿主以 root 运行时允许 root 执行。重复执行幂等。
+  `install.sh` detects the mobile host by package name (works for `/opt/dsh-mobile/host.js`), honours its `DSH_MOBILE_PROFILE_NODE_MODULES` / `DSH_MOBILE_PROFILE` / `DSH_HOME` (process env or systemd unit), links into custom scan dirs, prints a systemd drop-in fix when the variable is missing, names the unit to restart; idempotent.
+- `/v1/info.features` 增加 `qqbot-config`（App 据此判断 QQ 配置接口是否可用；早于 0.2.2 的宿主没有该接口，App 1.0.12 显示升级提示）；`/v1/integrations/qqbot/status` 增加 `channelsVersion`；没有 QQ 处理器的形态对 `/v1/integrations/<id>/<子路径>` 回 404，不再落到通用集成详情。
+  `features` gains `qqbot-config`; QQ status reports `channelsVersion`; integration sub-paths 404 instead of falling through.
+- README 中英：「移动宿主在 profile 外」与「QQ 页没有二维码 / 填写框」两条排错；安装命令统一用 `releases/latest/download/install.sh`。
+- 测试 72 项通过（新增 install.sh 检测 4 项：假 /proc + 假 systemctl 模拟 /opt/dsh-mobile 布局）。
+
 ## 0.2.2 — 2026-12-17
 
 QQ 官方插件可在 App 里配置 / Configure the official QQ plugin from the app.
