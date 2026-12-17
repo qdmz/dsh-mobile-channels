@@ -1,0 +1,16 @@
+# 守护进程形态（install.sh --daemon 生成到 ~/.config/systemd/user/）。只绑 127.0.0.1，不需要 root。
+[Unit]
+Description=DSH mobile channels gateway (Feishu / WeCom / WeChat ClawBot)
+After=network-online.target
+
+[Service]
+Type=simple
+EnvironmentFile=@ENV_FILE@
+ExecStart=@NODE@ @APP_DIR@/src/daemon.js
+Restart=always
+RestartSec=5
+NoNewPrivileges=yes
+MemoryMax=200M
+
+[Install]
+WantedBy=default.target

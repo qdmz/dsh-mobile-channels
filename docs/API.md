@@ -1,0 +1,137 @@
+# 管理 API v1（App 用）
+
+前缀 `/api/dsh-channels/v1`，挂在 DSH web 端口上，沿用 DSH 登录态（`auth: required`）。
+App 不直连：经 DSH 移动端插件现成的加密转发接口：
+
+```http
+POST /api/mobile/v1/extension/data          （v2 加密信封，需已配对设备）
+{ "service": "dsh-mobile-channels", "method": "GET", "path": "/api/dsh-channels/v1/info", "body": null }
+→ { "ok": true, "status": 200, "body": "<上游 JSON 字符串>" }
+```
+
+- `service` 来自本包 `package.json` 的 `dshMobileDataServices`（允许前缀 `/api/dsh-channels/`）。
+- `body` 是字符串，先判断以 `{` 开头再 `JSON.parse`（可能是失败信封）。
+- 非 GET 需要该设备有 `files.write` 权限（移动端插件规则），否则外层 `code: "permission-denied"`。
+- 守护进程形态（`install.sh --daemon`）下 App 仍然只打 DSH 端口，插件把 `/v1/*` 原样转给 `127.0.0.1:18790`。
+
+所有响应 `{ok:true, …}`；失败 `{ok:false, error:{code, message}}`，HTTP 码见末尾错误表。
+
+## 能力探测
+
+### GET `/info`
+
+```json
+{
+  "ok": true, "name": "dsh-mobile-channels", "version": "0.1.0", "apiVersion": 1, "mode": "embedded | bridge | daemon",
+  "kinds": [ { "kind": "wechat", "label": "微信 ClawBot", "maturity": "stable|beta|skeleton|external", "login": "qr|credentials|both|external",
+               "capabilities": { "text": true, "image": true, "file": true, "voice": true, "video": true, "stream": false, "typing": true, "proactive": true, "group": false, "window": "24h" },
+               "external": { "package": "@tencent-connect/dsh-qqbot", "integration": "qqbot" } } ],
+  "features": ["qr-login","qr-pin","pair-code","allowlist","sessions","logs","push","media-in","media-out","approvals","integrations","wechat-window"],
+  "integrations": { "qqbot": { "state": "not-installed", "installed": false, "enabled": false, "version": null } },
+  "approvals": { "mode": "im", "timeoutMs": 600000, "pending": 0 }
+}
+```
+
+判定：外层 `code:"service-unknown"` = 没装或装了没重启 DSH；`status:404` = 插件在但路径不在（旧版/守护进程没跑）；`apiVersion` 大于 App 支持 → 只读。
+`kinds[].external` 存在时（QQ）不能「添加通道」，跳到 `/integrations/qqbot` 的安装引导。
+
+## 通道
+
+| 方法 路径 | 用途 | 请求 / 响应 |
+| --- | --- | --- |
+| GET `/channels` | 列表 | `channels[]`（见下方 summary） |
+| POST `/channels` | 新建 | `{kind, id?, label?, config?, secrets?, access?, enable?}` → 201 `{channel}`；`kind:"qq"` → 400 `use-official-plugin` |
+| GET `/channels/:id` | 详情 | `{channel, config, hasSecrets:[字段名]}`（不回明文凭据） |
+| PATCH `/channels/:id` | 改名/配置/凭据/准入 | `{label?, config?, secrets?, access?}`；改配置或凭据会自动重连 |
+| DELETE `/channels/:id` | 删除 | 同时删其凭据与会话映射 |
+| POST `/channels/:id/enable` · `/disable` | 启停 | `{channel}` |
+| POST `/channels/:id/test` | 测试推送 | `{target, text}` |
+
+channel summary：
+
+```json
+{ "id": "wx1", "kind": "wechat", "label": "微信 ClawBot", "enabled": true,
+  "status": { "state": "online", "since": 0, "hint": "…", "error": "…", "window": { "open": true, "expiresAt": 0 } },
+  "capabilities": { … },
+  "access": { "mode": "pairing", "groupMode": "mention", "owners": 1, "allowed": 0, "pairCodeActive": false },
+  "counters": { "in": 0, "out": 0, "err": 0 }, "sessions": 1, "pendingApprovals": 0 }
+```
+
+`status.state`：`stopped | connecting | online | reconnecting | paused | needs_login | kicked | error | external`。
+`status.window` 只有微信：主人最近一次发消息后 24 小时内 `open:true`，过窗后回复/推送会失败，App 提示「先在微信里给 ClawBot 发一条」。
+
+## 扫码登录（微信 ClawBot / 飞书 / 企微）
+
+| 方法 路径 | 用途 |
+| --- | --- |
+| POST `/channels/:id/login` | 开始（或重新开始）扫码 → `{login}` |
+| GET `/channels/:id/login` | 轮询（建议 2 秒一次） |
+| POST `/channels/:id/login/pin` | 提交手机微信上显示的数字 `{pin:"1234"}`（4–8 位） |
+| DELETE `/channels/:id/login` | 取消 |
+
+```json
+{ "login": { "state": "waiting", "qrContent": "https://liteapp.weixin.qq.com/q/…", "url": "…", "expiresAt": 0, "refreshes": 0, "hint": "用手机微信扫码，并在微信里确认" } }
+```
+
+- App 把 `qrContent`（等同 `url`）**本地渲染成二维码**；`refreshes` 变化或 `qrContent` 变了就重画（服务端过期会自动换码，最多 3 次）。
+- 微信 `state`：`waiting → scanned → needs_pin → pin_submitted → (needs_pin 「数字不对」) → scanned → confirmed`；
+  终止态 `expired`（多次过期/数字错太多）、`already_bound`（该微信已绑定在别的宿主）、`error`、`cancelled`。
+- `confirmed` 后：凭据落库、扫码人自动成为主人、通道自动启用并上线（无需再调 enable）。
+- 飞书：`waiting → confirmed`（官方 registerApp 设备码）；企微扫码沿用原型流程。
+
+## 准入与配对
+
+| 方法 路径 | 用途 |
+| --- | --- |
+| POST `/channels/:id/pair-code` | `{ttlMs?}` → `{pair:{code, expiresAt}}`（8 位数字，一次性） |
+| GET / PUT `/channels/:id/access` | `{mode: pairing|allowlist|open|disabled, groupMode: mention|off, allow[], ownerIds[], names{}}` |
+| DELETE `/channels/:id/access/:senderId` | 移出名单 |
+
+## 待审批
+
+| 方法 路径 | 用途 |
+| --- | --- |
+| GET `/approvals?channel=` | `{approvals:[…待审批], recent:[…最近 20 条已决]}` |
+| POST `/approvals/:id` | `{decision:"approve"|"reject"}` → `{approval}`；也可 POST `/approvals/:id/approve` · `/reject` |
+
+```json
+{ "id": "a1b2", "channelId": "wx1", "routeKey": "wx1:p2p:…", "sessionId": "ch-…", "toolName": "bash", "reason": "…",
+  "createdAt": 0, "expiresAt": 0, "outcome": "allowed-once|rejected|cancelled", "decidedBy": "im:<id>|app|timeout|dsh-cancelled|shutdown" }
+```
+
+已超时/已处理的再 POST → 404 `no-approval`。轮询建议 3 秒；`/info.approvals.pending` 和 channel summary 的 `pendingApprovals` 可做角标。
+
+## 会话 / 日志 / 推送 / 集成
+
+| 方法 路径 | 用途 |
+| --- | --- |
+| GET `/sessions?channel=` | `sessions[] = {routeKey, sessionId, title, createdAt, lastAt}`（点开跳 App 现有聊天页） |
+| DELETE `/sessions/:routeKey` | 解绑（下一条消息开新会话） |
+| GET `/logs?after=&channel=&limit=` | 增量日志 `logs[] = {seq, ts, level, channel, event, …}`（凭据字段打码） |
+| POST `/push` | `{channel, target:{userId|chatId|openId}, text}`；微信 target 可省略（= 主人） |
+| GET `/integrations` · `/integrations/qqbot` | QQ 官方插件状态与安装命令 |
+
+`/integrations/qqbot`：
+
+```json
+{ "integration": { "id": "qqbot", "package": "@tencent-connect/dsh-qqbot", "state": "not-installed|installed-not-loaded|disabled|failed|needs-config|active",
+  "installed": false, "version": null, "profile": "web", "loaded": false, "enabled": false, "phase": null, "configured": null, "runtimeChecked": true,
+  "install": { "command": "dsh plugin --profile web add @tencent-connect/dsh-qqbot", "commandMirror": "… --registry https://registry.npmmirror.com",
+               "script": "curl -fsSL https://raw.githubusercontent.com/tencent-connect/dsh-qqbot/main/install.sh | sh", "then": "…", "docs": "…", "platform": "https://q.qq.com" },
+  "hint": "未安装官方 QQ 插件，复制下方命令在电脑端执行后重启 DSH" } }
+```
+
+## 错误码
+
+| HTTP | code |
+| --- | --- |
+| 400 | `bad-json` `unknown-kind` `channel-exists` `proactive-unsupported` `login-unsupported` `use-official-plugin` `bad-pin` `bad-decision` `no-target` |
+| 401 | `unauthorized`（守护进程管理口令牌） |
+| 404 | `not-found` `no-channel` `no-approval` |
+| 409 | `window-expired`（微信 24h 窗口）`no-pending-login` `channel-offline` `paused` |
+| 500 | `internal` `sdk-missing`（飞书可选依赖没装）等 |
+
+## 会话桥（守护进程形态内部用，App 不调）
+
+`/api/dsh-channels/bridge/v1/`：`sessions/ensure`、`sessions/:id/prompt`（SSE：`delta` / `approval` / `done`）、`sessions/:id/cancel`、`approvals/:id`。
+只接受回环来源 + `Authorization: Bearer <bridgeToken>`。

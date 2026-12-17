@@ -1,0 +1,30 @@
+{
+  "name": "dsh-mobile-channels",
+  "version": "0.1.0",
+  "description": "DSH 消息通道插件：企业微信智能机器人 / 飞书 / 微信 ClawBot(iLink) 的消息进 DeepSeek Harness 会话，回复（含图片/文件）回推；IM 内审批；QQ 走腾讯官方插件。App 管理接口经 DSH 移动端插件访问。",
+  "keywords": ["dsh", "dsh-plugin", "deepseek-harness", "wecom", "feishu", "lark", "wechat", "clawbot", "ilink", "qqbot", "im", "chatbot"],
+  "type": "module",
+  "main": "src/plugin.js",
+  "exports": {
+    ".": "./src/plugin.js",
+    "./core": "./src/core/gateway.js",
+    "./package.json": "./package.json"
+  },
+  "bin": { "dsh-mobile-channels": "src/daemon.js" },
+  "engines": { "node": ">=22", "dsh": ">=0.2.0" },
+  "dsh": { "bundle": { "patch": "./cordis.patch.yml" } },
+  "dshMobileDataServices": [
+    { "service": "dsh-mobile-channels", "allow": ["/api/dsh-channels/"] }
+  ],
+  "optionalDependencies": {
+    "@larksuiteoapi/node-sdk": "^1.78.0"
+  },
+  "scripts": {
+    "test": "node --test test/*.test.js"
+  },
+  "files": ["src", "deploy", "cordis.patch.yml", "install.sh", "README.md", "README.en.md", "docs", "CHANGELOG.md", "LICENSE"],
+  "repository": { "type": "git", "url": "git+https://github.com/qdmz/dsh-mobile-channels.git" },
+  "homepage": "https://github.com/qdmz/dsh-mobile-channels#readme",
+  "bugs": { "url": "https://github.com/qdmz/dsh-mobile-channels/issues" },
+  "license": "MIT"
+}

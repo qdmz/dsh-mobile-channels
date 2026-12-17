@@ -1,0 +1,28 @@
+# 系统级守护进程形态示例（需要 root 的部署方式；一般用 install.sh --daemon 的 systemd --user 版本即可）。
+[Unit]
+Description=DSH mobile channels gateway (Feishu / WeCom / WeChat ClawBot / QQ / Yuanbao)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=dsh-channels
+Group=dsh-channels
+EnvironmentFile=/etc/dsh-mobile-channels/env
+Environment=DSH_CHANNELS_HOME=/var/lib/dsh-mobile-channels
+ExecStart=/usr/bin/env node /opt/dsh-mobile-channels/src/daemon.js
+Restart=always
+RestartSec=5
+# 加固：只出网 + 回环，状态目录可写，其余只读
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/dsh-mobile-channels
+StateDirectory=dsh-mobile-channels
+StateDirectoryMode=0700
+MemoryMax=200M
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+
+[Install]
+WantedBy=multi-user.target
