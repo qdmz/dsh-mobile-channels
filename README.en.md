@@ -2,13 +2,13 @@
 
 [中文](README.md) · MIT · DSH plugin · Node.js ≥ 22 · no root needed
 
-Bridges **WeCom smart bots, Feishu/Lark and WeChat ClawBot** into DeepSeek Harness (DSH) sessions and pushes replies
-(including images and files) back to the chat. When DSH needs approval for a tool call, reply **同意 (approve)** or **拒绝 (reject)** in the chat.
+Bridges **WeCom smart bots, Feishu/Lark, WeChat ClawBot, DingTalk and Telegram** into DeepSeek Harness (DSH) sessions and pushes replies
+(including images and files) back to the chat. When DSH needs approval for a tool call, reply **同意 (approve)** or **拒绝 (reject)** in the chat (Telegram: tap the button).
 QQ is handled by Tencent's official plugin `@tencent-connect/dsh-qqbot`; this plugin only detects and reports it.
 The DSH mobile app manages channels (QR login, pairing codes, allowlists, sessions, logs, pending approvals) through the mobile plugin's existing encrypted channel.
 
-> Only **official** integrations are used (WeCom smart-bot long connection, Feishu self-built app long connection, Tencent's official WeChat ClawBot plugin / iLink).
-> No unofficial personal-WeChat automation. All connections are outbound: **no public IP, domain or certificate required**.
+> Only **official** integrations are used (WeCom smart-bot long connection, Feishu self-built app long connection, Tencent's official WeChat ClawBot plugin / iLink, DingTalk Stream mode, Telegram Bot API long polling).
+> No unofficial personal-WeChat automation. All connections are outbound: **no public IP, domain or certificate required**. Telegram needs an outbound proxy on servers in mainland China (see below).
 
 ## Features
 
@@ -17,6 +17,8 @@ The DSH mobile app manages channels (QR login, pairing codes, allowlists, sessio
 | WeCom smart bot | stable | Official long connection `wss://openws.work.weixin.qq.com` (Bot ID + Secret, or create by QR) | text / image / mixed / voice-to-text / file / video | native streaming bubble, Markdown, image, file |
 | Feishu / Lark | stable | Self-built app + official SDK long connection (App ID + Secret, or one-scan app creation) | text / post / image / file / audio / video | post Markdown, image, file |
 | WeChat ClawBot (iLink) | beta | Tencent's official ClawBot plugin, QR bind, HTTP long poll | private text / image / voice (with transcript) / file / video | text, image, file, within a 24 h window |
+| DingTalk internal-app bot | beta | Official Stream mode long connection (AppKey + AppSecret) | private / group @: text / rich text / image; private also file / voice (with ASR text) / video | Markdown (sessionWebhook, robot OpenAPI after it expires), image, file |
+| Telegram | beta | Bot API long polling `getUpdates` (@BotFather token), HTTP / SOCKS5 outbound proxy | private / group: text / photo / file / voice / video (≤20 MB) | Markdown→HTML, photo (≤10 MB), file (≤50 MB), approval buttons |
 | QQ bot | external | Use the official `@tencent-connect/dsh-qqbot`; this plugin reports install/load state and the install command | — | — |
 | Tencent Yuanbao bot | skeleton | Protocol not public; credential fields and status only, no messaging | — | — |
 
@@ -26,6 +28,7 @@ Shared features:
 - **Access control, fail-closed by default**: `pairing` (default) / `allowlist` / `open` / `disabled`; in groups only allowlisted members who @ the bot are answered.
   Where the scanner's identity is known (Feishu QR, WeChat ClawBot) the scanner becomes the owner; otherwise send the app-generated one-time 8-digit **pairing code** to the bot.
 - **In-chat approvals**: the bot posts a prompt in the same chat; reply **同意** or **拒绝** (with the id when several are pending, e.g. `同意 ab12`; `approve`/`reject` also work),
+  Telegram prompts carry inline **✅ approve / ⛔ reject** buttons; DingTalk private chats get a two-button card (typing the reply still works);
   or decide in the app under Channels → Pending approvals. **No answer within 10 minutes = reject** (`approvalTimeoutMs`). `approvalMode: reject` rejects everything.
 - **Media**: inbound images/files are handed to the session; local files referenced in the reply's Markdown (inside the session cwd or the temp dir) are sent back.
 - **Proactive push**: `POST /push`, plus a `ctx.reflect` service `dshMobileChannels.push(channel, target, text)` for other plugins (platform windows and rate limits apply).
@@ -37,13 +40,13 @@ Requires Node.js ≥ 22, DSH ≥ 0.2 (`dsh` on PATH) and `pnpm` (used by `dsh pl
 
 ```sh
 # Option 1: DSH's own plugin command (use --profile desktop for the desktop app)
-dsh plugin --profile web add https://github.com/qdmz/dsh-mobile-channels/releases/download/v0.1.0/dsh-mobile-channels-0.1.0.tgz --config.strict-dep-builds=false
+dsh plugin --profile web add https://github.com/qdmz/dsh-mobile-channels/releases/download/v0.2.0/dsh-mobile-channels-0.2.0.tgz --config.strict-dep-builds=false
 
 # Option 2: install script (same thing, plus environment checks)
-curl -fsSL https://raw.githubusercontent.com/qdmz/dsh-mobile-channels/v0.1.0/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/qdmz/dsh-mobile-channels/v0.2.0/install.sh | bash
 
 # Optional: daemon mode (channels in a systemd --user service bound to 127.0.0.1:18790)
-curl -fsSL https://raw.githubusercontent.com/qdmz/dsh-mobile-channels/v0.1.0/install.sh | bash -s -- --daemon
+curl -fsSL https://raw.githubusercontent.com/qdmz/dsh-mobile-channels/v0.2.0/install.sh | bash -s -- --daemon
 ```
 
 `--config.strict-dep-builds=false`: recent pnpm (seen with 12.x) fails with `ERR_PNPM_IGNORED_BUILDS` over protobufjs (a Feishu SDK dependency) and DSH then does not register the plugin in the profile; the flag turns that strict check off (the protobufjs script is not needed).
@@ -52,11 +55,13 @@ Then **restart DSH** (`dsh web`). Script options: `--profile <name>`, `--from <l
 
 > This package is **not published to npm** (the npm packages `dsh-channels` and `dsh-mobile-companion` belong to other people). Install from the Release URL above.
 
+**Upgrading from 0.1.0**: run either install command again (`dsh plugin add` with the new tgz replaces the old one; in daemon mode re-run the script with `--daemon`), then restart DSH. Channels, allowlists, sessions and credentials live in the state directory and survive the upgrade.
+
 Uninstall: `dsh plugin --profile web remove dsh-mobile-channels` or `bash install.sh --uninstall`. State in `~/.dsh/dsh-mobile-channels` is kept.
 
 ## Channel setup
 
-> ⚠️ **One bot, one consumer.** WeCom kicks the older connection off, Feishu delivers each event to only one of several connections, WeChat invalidates the old host on re-scan.
+> ⚠️ **One bot, one consumer.** WeCom kicks the older connection off, Feishu and DingTalk deliver each event to only one of several connections, WeChat invalidates the old host on re-scan, Telegram pollers kick each other (409).
 > Never connect this plugin and OpenClaw / another IM plugin / another bridge to the **same** bot, app or WeChat account.
 
 ### WeCom smart bot
@@ -85,6 +90,53 @@ Uninstall: `dsh plugin --profile web remove dsh-mobile-channels` or `bash instal
 5. **24-hour window**: replies/pushes only work within 24 h of your last message; afterwards the app shows the window as closed — send another message to reopen it.
 6. **One WeChat account binds one host** at a time; scanning elsewhere invalidates this one.
 7. Private chats only. Tencent may limit or end the channel at any time; don't use it for marketing, support or bulk messaging.
+
+### DingTalk internal-app bot (Stream mode)
+
+Needs an org admin or a member with developer permission.
+
+1. Open the [DingTalk developer console](https://open-dev.dingtalk.com) → App development → **Internal apps** → Create app (**a new one**; don't reuse an app another program is using).
+2. App → Capabilities → Add capability → **Robot** → fill in name, description, avatar; set **message receiving mode to "Stream mode"** (no callback URL) → Save.
+3. Under "Credentials & basic info" copy **Client ID (formerly AppKey)** and **Client Secret (formerly AppSecret)**. The robot's **RobotCode** is normally the AppKey; if it differs, set `robotCode` in the channel config.
+4. Under "Permissions" enable **企业内机器人发消息权限 / send messages as internal robot** (`qyapi_robot_sendmsg`; needed for proactive sends and for downloading images/files users send).
+5. "Version management & release" → create a version → choose visibility (who can find and use the bot) → **Publish**. Unpublished bots only work for the developer in test groups.
+6. In the app: Channels → Add → DingTalk, enter AppKey / AppSecret (optionally robotCode) and enable; the status turns "online".
+7. Search the bot in DingTalk and open a private chat (or add it to an internal group), send the app's 8-digit pairing code to become the owner.
+
+Notes:
+
+- Private chats are delivered directly; in groups only messages that **@ the bot** arrive, and groups can't send the bot files / voice / video (DingTalk limit).
+- Replies use the message's `sessionWebhook` (Markdown) while it is valid and fall back to the robot OpenAPI after it expires; images and files always go through the OpenAPI (upload → media_id).
+  DingTalk only documents doc/docx/xls/xlsx/ppt/pptx/zip/pdf/rar for file messages; other types may fail (the failure is reported in the chat).
+- Approvals: in private chats a card with **Approve / Reject** buttons (a button sends "同意 <id>" for you); in groups reply **@bot 同意**.
+- DingTalk allows several Stream connections per app but delivers each message to only one of them at random — connect one app to one consumer only.
+
+### Telegram
+
+1. In Telegram talk to **@BotFather** → `/newbot` → name it → you get a **token** (`123456789:AA…`).
+2. Groups: add the bot to the group. With the default **privacy mode** the bot only receives `/commands`, messages that **@mention** it and **replies** to it — which is all this plugin answers in groups anyway, so keep it.
+   To let it see everything use @BotFather → `/setprivacy` → Disable (then remove and re-add the bot to the group).
+3. **Servers in mainland China cannot reach `api.telegram.org`; configure an outbound proxy** (below).
+4. In the app: Channels → Add → Telegram, enter the token (and proxy) and enable; the status shows the bot username.
+5. Send the pairing code to the bot in a private chat, or open `https://t.me/<bot username>?start=<pairing code>` and tap Start.
+
+**Outbound proxy** (channel config `proxy`, or the global env var `DSH_CHANNELS_TELEGRAM_PROXY`):
+
+| Value | Meaning |
+| --- | --- |
+| `http://127.0.0.1:8888` | HTTP proxy (CONNECT tunnel), e.g. the local tinyproxy installed by the server-browser extension with `--with-proxy`, squid, or your own |
+| `http://user:pass@host:port` / `https://…` | HTTP proxy with auth / TLS to the proxy itself |
+| `socks5h://127.0.0.1:1080` | SOCKS5, **hostname resolved by the proxy** (recommended when local DNS is polluted) |
+| `socks5://user:pass@host:port` | SOCKS5, hostname resolved locally |
+
+- The proxy itself must be able to reach `api.telegram.org:443` (e.g. it runs abroad or forwards further). A local tinyproxy without an overseas uplink is not enough.
+- A proxy URL with credentials is stored as a secret in `secrets.json`; `state.json`, the admin API and logs only show `http://***@host:port`.
+- Empty `proxy` = direct; `DSH_CHANNELS_TELEGRAM_PROXY` only applies when the channel has no `proxy`. The proxy is used for Telegram only.
+- When it can't connect the status is `reconnecting` with either "mainland China servers need a proxy" or the concrete proxy error (unreachable / auth failed / refused).
+
+Limits: bots can download files up to 20 MB (larger ones are reported in the message); photos up to 10 MB (larger images are sent as documents), other files up to 50 MB.
+Only one poller per token (a second one gets 409); a bot that had a webhook gets `deleteWebhook` automatically (pending updates are kept).
+Long replies are split at 4096 characters; DSH Markdown is converted to Telegram HTML (bold, italic, strikethrough, code, links, quotes) with a plain-text fallback if Telegram still rejects it.
 
 ### QQ bot
 
@@ -141,13 +193,21 @@ Full reference: [docs/API.md](docs/API.md) (Chinese).
 
 Plugin `config` in the profile's `cordis.patch.yml` (or `DSH_CHANNELS_*` env vars): `approvalMode` (`im`|`reject`), `approvalTimeoutMs` (600000),
 `maxInboundMB` (50), `maxOutboundMB` (20), `outboundRoots`, `stateDir` (`$DSH_HOME/dsh-mobile-channels`), `mode` (`embedded`; `bridge` is written by `install.sh --daemon`).
+`DSH_CHANNELS_TELEGRAM_PROXY`: default proxy for Telegram channels without their own `proxy` (daemon mode: put it in `~/.config/dsh-mobile-channels/env`; embedded mode: set it in DSH's environment).
+
+Per-channel settings (entered in the app, or `secrets` / `config` of `POST/PATCH /channels`):
+
+| Channel | secrets (secrets.json only) | config |
+| --- | --- | --- |
+| DingTalk `dingtalk` | `appKey`, `appSecret` | `robotCode` (default = appKey) |
+| Telegram `telegram` | `botToken` | `proxy` (moved to secrets when it has credentials), `parseMode` (`html` default / `plain`) |
 
 ## Security
 
 - The admin API lives on DSH's own web port behind **DSH's login**; the app reaches it through the mobile plugin's encrypted envelope. No extra port is opened.
 - In daemon mode the admin port and the session bridge **bind to 127.0.0.1 only** and require random Bearer tokens (`~/.config/dsh-mobile-channels/env`, mode 0600); the bridge also rejects non-loopback peers.
   Never expose port 18790 or `/api/dsh-channels/bridge/*` to the internet or LAN.
-- Credentials live in `$DSH_HOME/dsh-mobile-channels/secrets.json` (0600); `state.json` holds no secrets; the API never returns plaintext credentials; secret-like log fields are masked.
+- Credentials live in `$DSH_HOME/dsh-mobile-channels/secrets.json` (0600); `state.json` holds no secrets (proxy URLs with credentials are stored as secrets too); the API never returns plaintext credentials; secret-like log fields are masked.
 - Fail-closed: strangers get a "not authorized" hint in private chats and silence in groups; approvals time out to reject.
 - Only files inside allowed directories can be sent back to a chat.
 - Root is neither needed nor recommended.

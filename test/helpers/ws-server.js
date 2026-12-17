@@ -48,7 +48,8 @@ export async function startWsServer (onConnection) {
     })
     socket.on('close', () => sockets.delete(socket))
     socket.on('error', () => {})
-    onConnection(conn)
+    conn.url = req.url
+    onConnection(conn, req)
   })
   await new Promise((r) => server.listen(0, '127.0.0.1', r))
   return {

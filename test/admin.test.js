@@ -27,7 +27,7 @@ test('守护进程形态：能力探测 / 建通道 / 配对码 / 准入 / 会�
     assert.equal(info.name, 'dsh-mobile-channels')
     assert.equal(info.apiVersion, 1)
     assert.equal(info.mode, 'daemon')
-    assert.deepEqual(info.kinds.map((k) => k.kind).sort(), ['feishu', 'mock', 'qq', 'wechat', 'wecom', 'yuanbao'])
+    assert.deepEqual(info.kinds.map((k) => k.kind).sort(), ['dingtalk', 'feishu', 'mock', 'qq', 'telegram', 'wechat', 'wecom', 'yuanbao'])
     assert.equal(info.kinds.find((k) => k.kind === 'wecom').capabilities.stream, true)
 
     // 建一个测试通道并启用

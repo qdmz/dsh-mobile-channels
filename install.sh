@@ -6,24 +6,27 @@
 #
 # 选项：
 #   --profile <name>      DSH profile（默认 web；桌面版用 desktop，需先打开过一次桌面版并完全退出）
-#   --version <x.y.z>     安装的版本（默认 0.1.0）
+#   --version <x.y.z>     安装的版本（默认 0.2.0）
 #   --from <spec>         自定义来源：本地 .tgz 路径、.tgz 的 URL，或 git URL（默认 GitHub Release 里的 tgz）
 #   --daemon              守护进程形态：通道长连接跑在 systemd --user 服务里，DSH 插件只开会话桥
 #   --port <n>            守护进程管理口（默认 18790，只绑 127.0.0.1）
 #   --dsh-port <n>        DSH web 端口（默认 3080，守护进程经它的会话桥进会话）
+#   --telegram-proxy <u>  守护进程形态下 Telegram 默认出站代理（http://… / socks5h://…），写进守护进程 env；
+#                         嵌入模式请在 App 的 Telegram 通道里填「代理」
 #   --uninstall           卸载（保留状态目录）
 #   -h, --help
 set -euo pipefail
 
 REPO="qdmz/dsh-mobile-channels"
 PKG="dsh-mobile-channels"
-VERSION="0.1.0"
+VERSION="0.2.0"
 PROFILE="web"
 FROM=""
 DAEMON=0
 PORT=18790
 DSH_PORT=3080
 UNINSTALL=0
+TG_PROXY=""
 
 say() { printf '\033[1;36m[dsh-mobile-channels]\033[0m %s\n' "$*"; }
 die() { printf '\033[1;31m[dsh-mobile-channels] %s\033[0m\n' "$*" >&2; exit 1; }
@@ -41,6 +44,8 @@ while [ $# -gt 0 ]; do
     --port=*) PORT="${1#*=}" ;;
     --dsh-port) DSH_PORT="$2"; shift ;;
     --dsh-port=*) DSH_PORT="${1#*=}" ;;
+    --telegram-proxy) TG_PROXY="$2"; shift ;;
+    --telegram-proxy=*) TG_PROXY="${1#*=}" ;;
     --uninstall) UNINSTALL=1 ;;
     -h|--help) sed -n '2,20p' "$0" 2>/dev/null || true; exit 0 ;;
     *) die "未知参数：$1（--help 查看用法）" ;;
@@ -127,6 +132,8 @@ if [ "$DAEMON" = "1" ]; then
   tar xzf "$TMP/pkg.tgz" -C "$APP_DIR" --strip-components=1
   (cd "$APP_DIR" && npm install --omit=dev --no-audit --no-fund --silent) || say "可选依赖（飞书 SDK）安装失败，飞书通道将不可用，其余不受影响"
   mkdir -p "$CONF_DIR" "$STATE_DIR"; chmod 700 "$CONF_DIR" "$STATE_DIR"
+  # 重跑（升级）时保留之前写过的 Telegram 代理，除非这次显式给了 --telegram-proxy。
+  if [ -z "$TG_PROXY" ] && [ -f "$CONF_DIR/env" ]; then TG_PROXY="$(sed -n 's/^DSH_CHANNELS_TELEGRAM_PROXY=//p' "$CONF_DIR/env" | tail -n 1)"; fi
   umask 077
   cat > "$CONF_DIR/env" <<ENV
 DSH_CHANNELS_ADMIN_TOKEN=$ADMIN_TOKEN
@@ -135,6 +142,7 @@ DSH_CHANNELS_PORT=$PORT
 DSH_CHANNELS_HOME=$STATE_DIR
 DSH_BRIDGE_URL=http://127.0.0.1:$DSH_PORT/api/dsh-channels/bridge/v1
 ENV
+  [ -n "$TG_PROXY" ] && printf 'DSH_CHANNELS_TELEGRAM_PROXY=%s\n' "$TG_PROXY" >> "$CONF_DIR/env"
   umask 022
   write_bridge_patch "$BRIDGE_TOKEN" "$ADMIN_TOKEN"
   if command -v systemctl >/dev/null && systemctl --user show-environment >/dev/null 2>&1; then
@@ -150,4 +158,4 @@ ENV
 fi
 
 say "完成。请重启 DSH（例如重新运行 dsh web）让插件生效。"
-say "然后在手机 DSH App「消息通道」里添加飞书 / 企业微信 / 微信 ClawBot；QQ 请装腾讯官方插件：dsh plugin --profile $PROFILE add @tencent-connect/dsh-qqbot"
+say "然后在手机 DSH App「消息通道」里添加飞书 / 企业微信 / 微信 ClawBot / 钉钉 / Telegram（中国大陆服务器的 Telegram 要填代理）；QQ 请装腾讯官方插件：dsh plugin --profile $PROFILE add @tencent-connect/dsh-qqbot"

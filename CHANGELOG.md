@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.0 — 2026-12-17
+
+新增钉钉、Telegram 两个通道 / Adds DingTalk and Telegram channels.
+
+- 钉钉（beta）：企业内部应用机器人 · 官方 Stream 模式（长连接，无需公网 IP）。按官方协议文档用 Node 自带 WebSocket 实现（不引入 `dingtalk-stream` SDK 及其 ws/axios 依赖）：一次性 ticket、ping/disconnect 处理、断线重新注册重连、空闲看门狗。
+  单聊 + 群 @机器人；文本 / 富文本 / 图片 / 文件 / 语音（识别文字）/ 视频入站（`messageFiles/download`）；回复走 sessionWebhook Markdown，过期自动改走机器人 OpenAPI（`oToMessages/batchSend` / `groupMessages/send`）；
+  图片 / 文件出站先 `media/upload` 换 media_id；单聊审批是带「同意 / 拒绝」按钮的 ActionCard。
+- Telegram（beta）：Bot API 长轮询 `getUpdates`（无需 webhook / 公网 IP），offset 持久化；私聊 + 群（@ / 回复机器人 / `/命令@机器人`，隐私模式说明）；Markdown → Telegram HTML，被拒时退回纯文本；
+  照片 / 文件 / 语音 / 视频入站（getFile，20 MB 上限提示）、sendPhoto（10 MB）/ sendDocument（50 MB）出站；「正在输入」；审批用内联键盘按钮，决定后自动收起；`t.me/<bot>?start=<配对码>` 深链配对；
+  自动处理 webhook 冲突（deleteWebhook）与多处轮询 409。
+- **出站代理**（Telegram）：`http` / `https` / `socks5` / `socks5h`，可带账号密码，纯 Node 实现（`src/core/net.js`），可复用服务器浏览器扩展的 tinyproxy；
+  通道 `config.proxy` 或环境变量 `DSH_CHANNELS_TELEGRAM_PROXY`；`install.sh --daemon --telegram-proxy <url>`。带密码的代理地址只存进 secrets，接口与日志只显示打码形式。
+- 网关：适配器可提供 `sendApproval`（原生审批按钮）与 `approvalClosed`（审批已决收起按钮）；`/start` 等同 `/help`；`/info.features` 新增 `approval-buttons`、`proxy`；新错误码 `bad-proxy`。
+- 测试：新增钉钉 / Telegram 模拟服务器测试和代理（HTTP CONNECT / SOCKS5 / SOCKS5h）测试，共 57 项全部通过。
+
 ## 0.1.0 — 2026-12-17
 
 首个公开版本 / First public release.

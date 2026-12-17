@@ -3,11 +3,11 @@
 //            POST /api/mobile/v1/extension/data（service = "dsh-mobile-channels"）走 v2 加密信封转进来。
 //   守护进程：127.0.0.1:<port>/api/dsh-channels/ ，Authorization: Bearer <admin token>。
 // 所有响应都是 JSON：成功 {ok:true,...}；失败 {ok:false,error:{code,message}}（HTTP 4xx/5xx）。
-import { GATEWAY_API_VERSION } from '../core/gateway.js'
+import { GATEWAY_API_VERSION, splitSensitiveConfig } from '../core/gateway.js'
 
 export const BASE = '/api/dsh-channels'
 
-export const FEATURES = ['qr-login', 'qr-pin', 'pair-code', 'allowlist', 'sessions', 'logs', 'push', 'media-in', 'media-out', 'approvals', 'integrations', 'wechat-window']
+export const FEATURES = ['qr-login', 'qr-pin', 'pair-code', 'allowlist', 'sessions', 'logs', 'push', 'media-in', 'media-out', 'approvals', 'integrations', 'wechat-window', 'approval-buttons', 'proxy']
 
 export function createAdminHandler ({ gateway, mode, version, name = 'dsh-mobile-channels', token = null, integrations = () => ({}) }) {
   return async function handle (req, res) {
@@ -60,9 +60,12 @@ export function createAdminHandler ({ gateway, mode, version, name = 'dsh-mobile
         }
         if (!gateway.store.channel(id)) return send(res, 404, err('no-channel', `没有通道 ${id}`))
         if (!action) {
-          if (method === 'GET') return send(res, 200, { ok: true, channel: gateway.channelSummary(id), config: gateway.store.channel(id).config, hasSecrets: Object.keys(gateway.store.secretOf(id)) })
+          if (method === 'GET') return send(res, 200, { ok: true, channel: gateway.channelSummary(id), config: gateway.store.channel(id).config, hasSecrets: Object.entries(gateway.store.secretOf(id)).filter(([, v]) => v !== null && v !== '' && v !== undefined).map(([k]) => k) })
           if (method === 'PATCH') {
-            const { label, config, secrets, access } = body
+            const { label, access } = body
+            const split = body.config ? splitSensitiveConfig(body.config) : { config: null, secrets: {} }
+            const config = split.config
+            const secrets = body.secrets || Object.keys(split.secrets).length ? { ...(body.secrets || {}), ...split.secrets } : null
             gateway.store.upsertChannel(id, { ...(label ? { label } : {}), ...(config ? { config } : {}), ...(access ? { access: pickAccess(access) } : {}) })
             if (secrets) gateway.store.setSecret(id, secrets)
             if (gateway.adapters.has(id) && (config || secrets)) { await gateway.stopChannel(id, { keepEnabled: true }); await gateway.startChannel(id) }
@@ -112,7 +115,7 @@ export function createAdminHandler ({ gateway, mode, version, name = 'dsh-mobile
       return send(res, 404, err('not-found', `未知接口 ${method} ${p}`))
     } catch (e) {
       const status = e.code === 'bad-json' ? 400
-        : ['unknown-kind', 'channel-exists', 'proactive-unsupported', 'login-unsupported', 'use-official-plugin', 'bad-pin', 'no-target'].includes(e.code) ? 400
+        : ['unknown-kind', 'bad-proxy', 'channel-exists', 'proactive-unsupported', 'login-unsupported', 'use-official-plugin', 'bad-pin', 'no-target'].includes(e.code) ? 400
           : ['no-channel', 'no-approval'].includes(e.code) ? 404
             : ['window-expired', 'no-pending-login', 'channel-offline', 'paused'].includes(e.code) ? 409 : 500
       return send(res, status, err(e.code || 'internal', e.message))

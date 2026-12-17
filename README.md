@@ -2,12 +2,12 @@
 
 [English](README.en.md) · MIT · DSH 插件 · Node.js ≥ 22 · 无需 root
 
-把 **企业微信智能机器人 / 飞书 / 微信 ClawBot** 的消息接进 DeepSeek Harness（DSH）会话，回复（含图片、文件）推回 IM；
-DSH 要执行需要审批的工具时，在 IM 里回复「同意 / 拒绝」即可。QQ 交给腾讯官方插件 `@tencent-connect/dsh-qqbot`，本插件只做探测和展示。
+把 **企业微信智能机器人 / 飞书 / 微信 ClawBot / 钉钉 / Telegram** 的消息接进 DeepSeek Harness（DSH）会话，回复（含图片、文件）推回 IM；
+DSH 要执行需要审批的工具时，在 IM 里回复「同意 / 拒绝」（Telegram 直接点按钮）即可。QQ 交给腾讯官方插件 `@tencent-connect/dsh-qqbot`，本插件只做探测和展示。
 手机 DSH App 通过移动端插件现成的加密通道管理通道（扫码、配对码、白名单、会话、日志、待审批）。
 
-> 只使用各平台**官方**接入方式（企微智能机器人长连接、飞书自建应用长连接、腾讯官方微信 ClawBot 插件 / iLink），
-> 不做任何非官方个人微信方案。全部是出站连接，**不需要公网 IP、域名或证书**。
+> 只使用各平台**官方**接入方式（企微智能机器人长连接、飞书自建应用长连接、腾讯官方微信 ClawBot 插件 / iLink、钉钉 Stream 模式、Telegram Bot API 长轮询），
+> 不做任何非官方个人微信方案。全部是出站连接，**不需要公网 IP、域名或证书**。Telegram 在中国大陆服务器上需要配置出站代理（见下文）。
 
 ## 功能
 
@@ -16,6 +16,8 @@ DSH 要执行需要审批的工具时，在 IM 里回复「同意 / 拒绝」即
 | 企业微信 · 智能机器人 | 稳定 | 官方长连接 `wss://openws.work.weixin.qq.com`（Bot ID + Secret，或扫码创建） | 文本 / 图片 / 图文 / 语音转文字 / 文件 / 视频 | 原生流式气泡、Markdown、图片、文件 |
 | 飞书 / Lark | 稳定 | 企业自建应用 + 官方 SDK 长连接（App ID + Secret，或扫码一键创建） | 文本 / 富文本 / 图片 / 文件 / 语音 / 视频 | 富文本 Markdown、图片、文件 |
 | 微信 ClawBot（iLink） | Beta | 腾讯官方 ClawBot 插件，扫码绑定，HTTP 长轮询 | 私聊文本 / 图片 / 语音（带转写）/ 文件 / 视频 | 文本、图片、文件；24 小时窗口内 |
+| 钉钉 · 企业内部应用机器人 | Beta | 官方 Stream 模式长连接（AppKey + AppSecret） | 单聊 / 群 @：文本 / 富文本 / 图片；单聊另有文件 / 语音（带识别文字）/ 视频 | Markdown（sessionWebhook，过期改走机器人 OpenAPI）、图片、文件 |
+| Telegram | Beta | Bot API 长轮询 `getUpdates`（@BotFather token），支持 HTTP / SOCKS5 出站代理 | 私聊 / 群：文本 / 照片 / 文件 / 语音 / 视频（≤20 MB） | Markdown→HTML、照片（≤10 MB）、文件（≤50 MB）、审批按钮 |
 | QQ 机器人 | 外部 | 用腾讯官方 DSH 插件 `@tencent-connect/dsh-qqbot`；本插件只检测安装/加载状态并给安装命令 | — | — |
 | 腾讯元宝 Bot | 骨架 | 协议未公开，只有凭据录入与状态占位，不收发消息 | — | — |
 
@@ -25,6 +27,7 @@ DSH 要执行需要审批的工具时，在 IM 里回复「同意 / 拒绝」即
 - **准入（默认拒绝陌生人）**：`pairing`（默认）/ `allowlist` / `open` / `disabled`；群里默认只响应 @ 机器人的名单内成员。
   能拿到扫码人身份的通道（飞书扫码、微信 ClawBot）扫码人自动成为主人；其余用 App 生成的 8 位一次性**配对码**私聊发给机器人。
 - **IM 内审批**：DSH 要执行需审批的工具时，机器人在原对话里发提示，回复 **「同意」** 或 **「拒绝」**（多条待审批时带编号，如「同意 ab12」）；
+  Telegram 提示下方带「✅ 同意 / ⛔ 拒绝」内联按钮，钉钉单聊是带两个按钮的卡片（按钮不可用时照样可以打字回复）；
   也可以在 App「消息通道 → 待审批」里处理。**默认 10 分钟无回复按拒绝处理**（`approvalTimeoutMs`）；可设 `approvalMode: reject` 一律拒绝。
 - **媒体**：入站图片/文件下载后交给会话；回复 Markdown 里引用的本地文件（会话工作目录、系统临时目录内）作为图片/文件回传。
 - **主动推送**：管理接口 `POST /push`，以及给其他插件用的 `ctx.reflect` 服务 `dshMobileChannels.push(channel, target, text)`（遵守各平台窗口与频控）。
@@ -36,13 +39,13 @@ DSH 要执行需要审批的工具时，在 IM 里回复「同意 / 拒绝」即
 
 ```sh
 # 方式一：直接用 DSH 自带的插件命令（桌面版把 web 换成 desktop）
-dsh plugin --profile web add https://github.com/qdmz/dsh-mobile-channels/releases/download/v0.1.0/dsh-mobile-channels-0.1.0.tgz --config.strict-dep-builds=false
+dsh plugin --profile web add https://github.com/qdmz/dsh-mobile-channels/releases/download/v0.2.0/dsh-mobile-channels-0.2.0.tgz --config.strict-dep-builds=false
 
 # 方式二：一键脚本（做同样的事，并检查环境）
-curl -fsSL https://raw.githubusercontent.com/qdmz/dsh-mobile-channels/v0.1.0/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/qdmz/dsh-mobile-channels/v0.2.0/install.sh | bash
 
 # 可选：守护进程形态（通道跑在 systemd --user 服务里，只绑 127.0.0.1:18790）
-curl -fsSL https://raw.githubusercontent.com/qdmz/dsh-mobile-channels/v0.1.0/install.sh | bash -s -- --daemon
+curl -fsSL https://raw.githubusercontent.com/qdmz/dsh-mobile-channels/v0.2.0/install.sh | bash -s -- --daemon
 ```
 
 `--config.strict-dep-builds=false`：较新的 pnpm（实测 12.x）会因飞书 SDK 依赖 protobufjs 的构建脚本被忽略而报 `ERR_PNPM_IGNORED_BUILDS`，DSH 随后不会把插件登记进 profile；这个参数关掉该严格检查（protobufjs 的脚本不是必需的）。
@@ -51,11 +54,13 @@ curl -fsSL https://raw.githubusercontent.com/qdmz/dsh-mobile-channels/v0.1.0/ins
 
 > 本包**没有发布到 npm**（npm 上的 `dsh-channels`、`dsh-mobile-companion` 是别人的包，与本项目无关），请用上面的 Release 地址安装。
 
+**从 0.1.0 升级**：重新执行上面任一安装命令（`dsh plugin add` 新版 tgz 会替换旧版；守护进程形态请带 `--daemon` 再跑一次脚本），然后重启 DSH。通道、名单、会话和凭据都在状态目录里，升级不受影响。
+
 卸载：`dsh plugin --profile web remove dsh-mobile-channels`，或 `bash install.sh --uninstall`。状态目录 `~/.dsh/dsh-mobile-channels` 保留，不需要可手动删除。
 
 ## 各通道设置
 
-> ⚠️ **一个机器人只能有一个接入方。** 企微「新连接踢掉旧连接」，飞书「同一应用多处连接只有随机一处收到消息」，微信「重新扫码让旧宿主失效」。
+> ⚠️ **一个机器人只能有一个接入方。** 企微「新连接踢掉旧连接」，飞书、钉钉「同一应用多处连接只有随机一处收到消息」，微信「重新扫码让旧宿主失效」，Telegram「两处同时轮询互相踢（409）」。
 > 不要把本插件和 OpenClaw、社区 IM 插件、其他桥接程序接到**同一个**机器人 / 应用 / 微信号上。
 
 ### 企业微信 · 智能机器人
@@ -86,6 +91,53 @@ curl -fsSL https://raw.githubusercontent.com/qdmz/dsh-mobile-channels/v0.1.0/ins
 5. **24 小时窗口**：只能在你最近一次发消息后的 24 小时内回复/推送；过窗后 App 显示「窗口已关闭」，再发一条即可重新打开。
 6. **一个微信号同时只能绑定一个宿主**，在别处重新扫码会让这里失效（状态 `already_bound` / 需重新登录）。
 7. 只支持私聊，不支持群聊。腾讯保留限制、拦截和终止该通道的权利，请勿用于营销、客服或群发。
+
+### 钉钉 · 企业内部应用机器人（Stream 模式）
+
+需要企业管理员或有「开发者权限」的成员操作。
+
+1. 打开 [钉钉开发者后台](https://open-dev.dingtalk.com) → 应用开发 → **企业内部应用** → 创建应用（**新建一个**，不要复用别的程序正在用的应用）。
+2. 应用详情 → 应用能力 → 添加应用能力 → **机器人** → 填写机器人名称、简介、头像；**消息接收模式选「Stream 模式」**（不用填回调地址）→ 保存。
+3. 「凭证与基础信息」里复制 **Client ID（原 AppKey）** 和 **Client Secret（原 AppSecret）**。机器人页面的 **RobotCode** 一般就等于 AppKey；不一样时在通道配置里填 `robotCode`。
+4. 「权限管理」里开通 **企业内机器人发消息权限**（`qyapi_robot_sendmsg`；主动发消息、下载用户发来的图片/文件都靠它）。
+5. 「版本管理与发布」→ 创建版本 → 选择可见范围（谁能搜到并使用这个机器人）→ **发布**。不发布的话只有开发者自己能在测试群里用。
+6. App「消息通道 → 添加 → 钉钉」填 AppKey / AppSecret（可选 robotCode）并启用，状态变为「在线」。
+7. 在钉钉里搜索机器人名字发起单聊（或把机器人加进内部群），把 App 生成的 8 位配对码发给它，成为主人。
+
+说明：
+
+- 单聊直接收；群里只收 **@机器人** 的消息，且群里收不到文件 / 语音 / 视频（钉钉限制）。
+- 回复优先用消息自带的 `sessionWebhook`（Markdown），过期后自动改走机器人 OpenAPI；图片、文件一律走 OpenAPI（先上传换 media_id）。
+  钉钉文件消息官方只列出 doc/docx/xls/xlsx/ppt/pptx/zip/pdf/rar 等类型，其他类型可能发送失败（失败会在对话里提示）。
+- 审批：单聊里是带「同意 / 拒绝」两个按钮的卡片（按钮等于替你发送「同意 编号」）；群里请 **@机器人 同意**。
+- 钉钉允许同一应用建多条 Stream 连接，但每条消息只随机推给其中一条——务必一个应用只接一处。
+
+### Telegram
+
+1. 在 Telegram 里找 **@BotFather** → `/newbot` → 起名 → 得到 **token**（形如 `123456789:AA…`）。
+2. 群聊：把机器人拉进群。默认开启的 **隐私模式**下机器人只收到 `/命令`、**@机器人** 和**回复机器人**的消息——本插件在群里本来也只响应这些，保持默认即可；
+   想让它看到所有消息再用 @BotFather → `/setprivacy` → Disable（改完要把机器人移出群再拉回来才生效）。
+3. **中国大陆服务器连不上 `api.telegram.org`，必须配出站代理**（见下）。
+4. App「消息通道 → 添加 → Telegram」填 token（和代理）并启用；状态里能看到机器人用户名。
+5. 私聊机器人发送 App 生成的配对码；也可以直接打开 `https://t.me/<机器人用户名>?start=<配对码>`，点「开始」即完成配对。
+
+**出站代理**（通道配置 `proxy`，或全局环境变量 `DSH_CHANNELS_TELEGRAM_PROXY`）：
+
+| 写法 | 说明 |
+| --- | --- |
+| `http://127.0.0.1:8888` | HTTP 代理（CONNECT 隧道）。例如服务器浏览器扩展 `--with-proxy` 装的本机 tinyproxy、squid，或你自己的代理 |
+| `http://user:pass@host:port` / `https://…` | 带认证的 HTTP 代理 / 到代理这一跳也走 TLS |
+| `socks5h://127.0.0.1:1080` | SOCKS5，**域名交给代理解析**（推荐：本机 DNS 可能被污染） |
+| `socks5://user:pass@host:port` | SOCKS5，域名在本机解析 |
+
+- 代理本身必须能访问 `api.telegram.org:443`（例如在境外机器上，或本机代理再转发出去）。本机 tinyproxy 自己没有境外出口是不够的。
+- 带账号密码的代理地址会被当作凭据存进 `secrets.json`；`state.json`、管理接口和日志里只显示 `http://***@host:port`。
+- 留空 `proxy` = 直连；`DSH_CHANNELS_TELEGRAM_PROXY` 只在通道没写 `proxy` 时生效。代理只用于 Telegram，其他通道直连。
+- 连不上时状态是 `reconnecting`，错误里会写「中国大陆服务器需要配置代理」或代理的具体错误（不可达 / 认证失败 / 拒绝）。
+
+限制：机器人只能下载 ≤20 MB 的文件（更大的会在消息里提示没能读取）；照片 ≤10 MB（更大的图改为文件发送）、其他文件 ≤50 MB。
+同一个 token 只能有一处在轮询（另一处会被 409 踢）；之前配过 webhook 的机器人会被自动 `deleteWebhook`（不丢待收消息）。
+长回复按 4096 字分段；DSH 的 Markdown 会转成 Telegram HTML（粗体、斜体、删除线、代码、链接、引用），转换后仍被拒时自动退回纯文本。
 
 ### QQ 机器人
 
@@ -153,12 +205,21 @@ profile 的 `cordis.patch.yml` 里本插件的 `config`（或环境变量 `DSH_C
 | `stateDir` | `$DSH_HOME/dsh-mobile-channels` | 状态目录 |
 | `mode` | `embedded` | `bridge` 由 `install.sh --daemon` 自动写入 |
 
+环境变量 `DSH_CHANNELS_TELEGRAM_PROXY`：Telegram 通道没写 `proxy` 时用的默认代理（守护进程形态写进 `~/.config/dsh-mobile-channels/env`；嵌入模式需在启动 DSH 的环境里设置）。
+
+各通道自己的配置（App 里填，或 `POST/PATCH /channels` 的 `secrets` / `config`）：
+
+| 通道 | secrets（只进 secrets.json） | config |
+| --- | --- | --- |
+| 钉钉 `dingtalk` | `appKey`、`appSecret` | `robotCode`（默认 = appKey） |
+| Telegram `telegram` | `botToken` | `proxy`（带密码时自动转存 secrets）、`parseMode`（`html` 默认 / `plain`） |
+
 ## 安全说明
 
 - 管理接口挂在 DSH 自己的 web 端口上，**沿用 DSH 登录态**；App 经移动端插件的加密信封访问，不额外开端口。
 - 守护进程形态的管理口和会话桥**只绑 127.0.0.1**，都要求随机生成的 Bearer 令牌（写在 `~/.config/dsh-mobile-channels/env`，权限 0600）；会话桥还拒绝非回环来源。
   不要把 18790 端口或 `/api/dsh-channels/bridge/*` 暴露到公网或局域网。
-- 凭据存 `$DSH_HOME/dsh-mobile-channels/secrets.json`（0600），`state.json` 不含任何密钥；管理接口不回传明文凭据；日志里像凭据的字段一律打码。
+- 凭据存 `$DSH_HOME/dsh-mobile-channels/secrets.json`（0600），`state.json` 不含任何密钥（带密码的代理地址也按凭据存）；管理接口不回传明文凭据；日志里像凭据的字段一律打码。
 - 默认 fail-closed：陌生人私聊只收到「未授权」提示，群里静默；审批超时按拒绝。
 - 回复里的本地文件只在允许目录内才会回传，防止把任意文件发到 IM。
 - 不需要、也不建议用 root 运行。

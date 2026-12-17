@@ -22,11 +22,11 @@ POST /api/mobile/v1/extension/data          （v2 加密信封，需已配对设
 
 ```json
 {
-  "ok": true, "name": "dsh-mobile-channels", "version": "0.1.0", "apiVersion": 1, "mode": "embedded | bridge | daemon",
+  "ok": true, "name": "dsh-mobile-channels", "version": "0.2.0", "apiVersion": 1, "mode": "embedded | bridge | daemon",
   "kinds": [ { "kind": "wechat", "label": "微信 ClawBot", "maturity": "stable|beta|skeleton|external", "login": "qr|credentials|both|external",
-               "capabilities": { "text": true, "image": true, "file": true, "voice": true, "video": true, "stream": false, "typing": true, "proactive": true, "group": false, "window": "24h" },
+               "capabilities": { "text": true, "image": true, "file": true, "voice": true, "video": true, "stream": false, "typing": true, "proactive": true, "group": false, "window": "24h", "approvalButtons": false, "proxy": false },
                "external": { "package": "@tencent-connect/dsh-qqbot", "integration": "qqbot" } } ],
-  "features": ["qr-login","qr-pin","pair-code","allowlist","sessions","logs","push","media-in","media-out","approvals","integrations","wechat-window"],
+  "features": ["qr-login","qr-pin","pair-code","allowlist","sessions","logs","push","media-in","media-out","approvals","integrations","wechat-window","approval-buttons","proxy"],
   "integrations": { "qqbot": { "state": "not-installed", "installed": false, "enabled": false, "version": null } },
   "approvals": { "mode": "im", "timeoutMs": 600000, "pending": 0 }
 }
@@ -34,6 +34,23 @@ POST /api/mobile/v1/extension/data          （v2 加密信封，需已配对设
 
 判定：外层 `code:"service-unknown"` = 没装或装了没重启 DSH；`status:404` = 插件在但路径不在（旧版/守护进程没跑）；`apiVersion` 大于 App 支持 → 只读。
 `kinds[].external` 存在时（QQ）不能「添加通道」，跳到 `/integrations/qqbot` 的安装引导。
+
+0.2.0 起 `kinds` 里多了 `dingtalk`（钉钉，`login:"credentials"`）和 `telegram`（`login:"credentials"`），`features` 多了 `approval-buttons`、`proxy`（均为新增字段，`apiVersion` 仍为 1）。
+`capabilities.approvalButtons`：`true`（Telegram 内联按钮）/ `"p2p"`（钉钉仅单聊卡片按钮）/ 缺省；`capabilities.proxy: true` 表示该通道支持 `config.proxy`（目前只有 Telegram）。
+
+### 各通道的 config / secrets（POST / PATCH `/channels`）
+
+| kind | secrets（只写不读） | config（GET 可读） | 推送 target |
+| --- | --- | --- | --- |
+| `wecom` | `botId` `secret` | `welcome`… | `{userId}` / `{chatId}` |
+| `feishu` | `appId` `appSecret` | `domain: feishu\|lark` | `{chatId}` / `{openId}` |
+| `wechat` | 扫码写入 | — | 省略 = 主人 |
+| `dingtalk` | `appKey` `appSecret` | `robotCode`（默认 = appKey） | `{userId}`（员工 userId，单聊）/ `{chatId}`（群 openConversationId，即群消息的 `cid…`） |
+| `telegram` | `botToken` | `proxy`、`parseMode: html\|plain`；`offset` 由插件自己维护 | `{chatId}`（私聊 = 用户数字 id，群为负数）/ `{userId}` |
+
+`config.proxy`（Telegram）：`http://` `https://` `socks5://` `socks5h://`，可带 `user:pass@`。带账号密码时插件把原文移进 secrets（`hasSecrets` 里出现 `proxy`），
+config 里只留 `proxy: "http://***@host:port"` 和 `proxyHasAuth: true`；改成不带密码的地址或 `""` 会同时清掉 secrets 里的旧值。格式不对 → 400 `bad-proxy`。
+未设置 `proxy` 时用环境变量 `DSH_CHANNELS_TELEGRAM_PROXY`；显式 `""` = 直连。
 
 ## 通道
 
@@ -58,6 +75,7 @@ channel summary：
 ```
 
 `status.state`：`stopped | connecting | online | reconnecting | paused | needs_login | kicked | error | external`。
+Telegram 的 `status` 另有 `username` `botId` `privacyMode`（群里只收 @/命令/回复）和 `proxy`（打码后的代理地址）；`hint` 会提示「token 在别处也在轮询」等。
 `status.window` 只有微信：主人最近一次发消息后 24 小时内 `open:true`，过窗后回复/推送会失败，App 提示「先在微信里给 ClawBot 发一条」。
 
 ## 扫码登录（微信 ClawBot / 飞书 / 企微）
@@ -99,7 +117,8 @@ channel summary：
   "createdAt": 0, "expiresAt": 0, "outcome": "allowed-once|rejected|cancelled", "decidedBy": "im:<id>|app|timeout|dsh-cancelled|shutdown" }
 ```
 
-已超时/已处理的再 POST → 404 `no-approval`。轮询建议 3 秒；`/info.approvals.pending` 和 channel summary 的 `pendingApprovals` 可做角标。
+已超时/已处理的再 POST → 404 `no-approval`。
+Telegram 的审批提示带内联按钮（callback_data `dshap:approve|reject:<id>`），审批无论在哪里决定（按钮 / 文字 / App / 超时）都会把按钮收起；钉钉单聊是 ActionCard（按钮 = 用户发送「同意 <id>」），群里仍需 @机器人 文字回复。轮询建议 3 秒；`/info.approvals.pending` 和 channel summary 的 `pendingApprovals` 可做角标。
 
 ## 会话 / 日志 / 推送 / 集成
 
@@ -108,7 +127,7 @@ channel summary：
 | GET `/sessions?channel=` | `sessions[] = {routeKey, sessionId, title, createdAt, lastAt}`（点开跳 App 现有聊天页） |
 | DELETE `/sessions/:routeKey` | 解绑（下一条消息开新会话） |
 | GET `/logs?after=&channel=&limit=` | 增量日志 `logs[] = {seq, ts, level, channel, event, …}`（凭据字段打码） |
-| POST `/push` | `{channel, target:{userId|chatId|openId}, text}`；微信 target 可省略（= 主人） |
+| POST `/push` | `{channel, target:{userId|chatId|openId}, text}`；微信 target 可省略（= 主人）；钉钉 / Telegram 见上表 |
 | GET `/integrations` · `/integrations/qqbot` | QQ 官方插件状态与安装命令 |
 
 `/integrations/qqbot`：
@@ -125,7 +144,7 @@ channel summary：
 
 | HTTP | code |
 | --- | --- |
-| 400 | `bad-json` `unknown-kind` `channel-exists` `proactive-unsupported` `login-unsupported` `use-official-plugin` `bad-pin` `bad-decision` `no-target` |
+| 400 | `bad-json` `bad-proxy` `unknown-kind` `channel-exists` `proactive-unsupported` `login-unsupported` `use-official-plugin` `bad-pin` `bad-decision` `no-target` |
 | 401 | `unauthorized`（守护进程管理口令牌） |
 | 404 | `not-found` `no-channel` `no-approval` |
 | 409 | `window-expired`（微信 24h 窗口）`no-pending-login` `channel-offline` `paused` |

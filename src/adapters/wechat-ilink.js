@@ -15,6 +15,7 @@
 // 平台约束：只支持扫码人本人私聊；回复/推送只在用户最近一次发消息后的 24 小时窗口内（《微信ClawBot功能使用条款》）。
 // channel_version 必须以 openclaw-weixin 三段版本号开头（npm latest 2.4.10），本包版本放后缀。
 import { randomBytes, randomUUID, createHash } from 'node:crypto'
+import { readFileSync } from 'node:fs'
 import { ChannelAdapter } from './base.js'
 import { aesEcbEncrypt, aesEcbDecrypt, paddedSize, parseIlinkAesKey, sniffMime, isImageMime } from '../core/media.js'
 
@@ -22,7 +23,7 @@ export const ILINK_API = 'https://ilinkai.weixin.qq.com'
 export const ILINK_CDN = 'https://novac2c.cdn.weixin.qq.com/c2c'
 export const OPENCLAW_WEIXIN_VERSION = '2.4.10'
 export const WINDOW_MS = 24 * 3600_000
-const PKG_VERSION = '0.1.0'
+const PKG_VERSION = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')).version
 
 const ITEM = { TEXT: 1, IMAGE: 2, VOICE: 3, FILE: 4, VIDEO: 5 }
 const UPLOAD_MEDIA_TYPE = { image: 1, video: 2, file: 3 }

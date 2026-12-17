@@ -5,6 +5,7 @@ import { LogRing, Dedup, chunkText } from './util.js'
 import { decide, acceptPair, issuePairCode } from './access.js'
 import { ApprovalCenter, parseDecision, approvalPrompt } from './approvals.js'
 import { readOutboundFile } from './outbound.js'
+import { parseProxy, proxyHasAuth, describeProxy } from './net.js'
 
 export const GATEWAY_API_VERSION = 1
 
@@ -41,6 +42,12 @@ export class Gateway extends EventEmitter {
     this.counters = new Map()   // channelId → { in, out, err }
     this.lastMsg = new Map()    // routeKey → 最近一条入站（审批提示要回到同一对话）
     this.approvals = new ApprovalCenter({ log: this.log, timeoutMs: this.options.approvalTimeoutMs })
+    // 审批已决（IM / App / 超时 / 取消）：让有按钮的通道把按钮收掉。
+    this.approvals.onChange = (ev, e) => {
+      if (ev !== 'decided' || !e.channelId) return
+      const a = this.adapters.get(e.channelId)
+      if (a?.approvalClosed) Promise.resolve().then(() => a.approvalClosed(e)).catch(() => {})
+    }
     // 后端（InProcess / Http）遇到本网关会话的审批时回调这里。
     if (backend) backend.onApproval = (sessionId, req) => this.requestApproval(sessionId, req)
   }
@@ -73,8 +80,10 @@ export class Gateway extends EventEmitter {
     if (K.external) throw codeError('use-official-plugin', `${K.label} 请直接安装官方插件 ${K.external.package}（见 GET /v1/integrations/qqbot）`)
     id = id || `${kind}-${Object.keys(this.store.state.channels).filter((k) => k.startsWith(kind)).length + 1}`
     if (this.store.channel(id)) throw codeError('channel-exists', `通道 ${id} 已存在`)
-    this.store.upsertChannel(id, { kind, label: label || K.label, config, enabled: false, ...(access ? { access } : {}) })
-    if (Object.keys(secrets).length) this.store.setSecret(id, secrets)
+    const split = splitSensitiveConfig(config)
+    this.store.upsertChannel(id, { kind, label: label || K.label, config: split.config, enabled: false, ...(access ? { access } : {}) })
+    const sec = { ...secrets, ...split.secrets }
+    if (Object.keys(sec).length) this.store.setSecret(id, sec)
     this.log.info(id, 'created', { kind })
     return id
   }
@@ -239,7 +248,7 @@ export class Gateway extends EventEmitter {
   async command (channelId, adapter, msg, key, text) {
     const [cmd] = text.split(/\s+/)
     switch (cmd.toLowerCase()) {
-      case '/help':
+      case '/help': case '/start':
         await this.safeReply(adapter, msg, '命令：\n/new 开新会话\n/stop 停止当前回复\n/status 查看状态\n/whoami 查看我的 ID\n有待审批时回复「同意」或「拒绝」（可带编号）')
         return true
       case '/new': case '/reset':
@@ -413,7 +422,12 @@ export class Gateway extends EventEmitter {
     const msg = routeKey ? this.lastMsg.get(routeKey) : null
     if (adapter && msg) {
       const ttlMin = Math.max(1, Math.round((entry.expiresAt - entry.createdAt) / 60_000))
-      try { await this.deliver(adapter, msg, approvalPrompt(entry, { ttlMin })) } catch (e) {
+      const text = approvalPrompt(entry, { ttlMin })
+      try {
+        // 有原生按钮的通道（Telegram 内联键盘、钉钉单聊 ActionCard）用按钮；文字说明照样带上，按钮不可用时可直接回复。
+        if (typeof adapter.sendApproval === 'function' && text.length <= (adapter.constructor.textLimit || 4000)) await adapter.sendApproval(msg, entry, text)
+        else await this.deliver(adapter, msg, text)
+      } catch (e) {
         // 发不出去（例如微信 24 小时窗口已过）：仍留在待审批列表里，App 可处理，超时拒绝。
         this.log.warn(channelId, 'approval-prompt-failed', { approvalId: entry.id, error: e })
       }
@@ -473,6 +487,19 @@ export class Gateway extends EventEmitter {
   }
 
   issuePairCode (channelId, ttlMs) { return issuePairCode(this.store, channelId, ttlMs) }
+}
+
+/**
+ * 通道配置里的敏感项挪进凭据：目前是带账号密码的代理地址（config.proxy）。
+ * state.json 里只留不含密码的展示形式；改成不带密码的代理或清空时，把凭据里的旧值一并清掉。
+ * @returns {{config: object, secrets: object}}
+ */
+export function splitSensitiveConfig (config = {}) {
+  if (!config || !('proxy' in config)) return { config, secrets: {} }
+  const raw = config.proxy ? String(config.proxy).trim() : ''
+  if (raw) parseProxy(raw) // 不合法直接 400 bad-proxy
+  if (raw && proxyHasAuth(raw)) return { config: { ...config, proxy: describeProxy(raw), proxyHasAuth: true }, secrets: { proxy: raw } }
+  return { config: { ...config, proxy: raw, proxyHasAuth: false }, secrets: { proxy: null } }
 }
 
 export function codeError (code, message) {
