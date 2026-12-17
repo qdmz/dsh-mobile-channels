@@ -1,5 +1,5 @@
 // DSH 插件入口（推荐形态：纯 Node、无需 root，装进 profile 即可）。
-//   dsh plugin --profile web add dsh-mobile-channels   → 重启 dsh web
+//   装进「DSH 移动端插件所在的 profile」（install.sh 自动识别）→ 重启 DSH
 // 两种模式（配置 mode）：
 //   embedded（默认）：各通道长连接跑在 DSH 进程里，消息经 ctx.agents 直进会话；管理接口挂 /api/dsh-channels/v1/*。
 //   bridge：只挂会话桥 /api/dsh-channels/bridge/v1/*，通道跑在外部 systemd 守护进程里（dsh-mobile-companion --channels）。
@@ -21,11 +21,16 @@ import { InProcessDshBackend } from './backends/inprocess.js'
 import { createAdminHandler, BASE } from './admin/api.js'
 import { createBridgeHandler, BRIDGE_BASE } from './admin/bridge.js'
 import { detectQqbot } from './core/integrations.js'
+import { startRegistration, profileNameOf } from './core/registration.js'
+import { InstanceLock } from './core/instance-lock.js'
+import { fileURLToPath } from 'node:url'
 
 export const name = 'dsh-mobile-channels'
 export const inject = ['agents', 'webServer']
 
 const VERSION = JSON.parse(readFileSync(new URL('../package.json', import.meta.url), 'utf8')).version
+const PKG_DIR = path.dirname(path.dirname(fileURLToPath(import.meta.url)))
+const STANDBY_RETRY_MS = 30_000
 
 export function apply (ctx, config = {}) {
   const mode = config.mode === 'bridge' ? 'bridge' : 'embedded'
@@ -43,7 +48,25 @@ export function apply (ctx, config = {}) {
   }
   const gateway = new Gateway({ store, backend, kinds: KINDS, log, options })
   const integrations = () => ({ qqbot: detectQqbot({ ctx, profileDir: config.profileDir || null }) })
-  const admin = createAdminHandler({ gateway, mode, version: VERSION, name, integrations })
+  // 自登记：确保移动端插件扫描的那个 profile node_modules 里有本包（见 core/registration.js）。
+  const getRuntime = () => (typeof ctx.get === 'function' ? ctx.get('dshMobilePluginRuntime') : null)
+  const ownProfile = profileNameOf(path.dirname(PKG_DIR))
+  let registration = null
+  ctx.effect(() => {
+    registration = startRegistration({ getRuntime, pkgDir: PKG_DIR, name, log })
+    return () => registration.stop()
+  }, `${name}: register with dsh-mobile-plugin`)
+  // 单实例：多个 profile 同时跑时只有一个进程连 IM（见 core/instance-lock.js）。
+  const lock = mode === 'embedded' ? new InstanceLock(store.dir, { profile: ownProfile }) : null
+  let instance = mode === 'embedded' ? { state: 'starting', pid: process.pid, profile: ownProfile } : null
+  const runtime = () => {
+    const r = registration?.current() || { state: 'pending' }
+    return {
+      instance,
+      registration: { state: r.state, profile: r.profile ?? null, ownProfile, ...(r.error ? { error: r.error } : {}) },
+    }
+  }
+  const admin = createAdminHandler({ gateway, mode, version: VERSION, name, integrations, runtime })
   const bridge = createBridgeHandler({ backend, token: config.bridgeToken || env.DSH_CHANNELS_BRIDGE_TOKEN || null, approvalTimeoutMs: options.approvalTimeoutMs })
 
   ctx.effect(() => ctx.webServer.register({
@@ -63,8 +86,33 @@ export function apply (ctx, config = {}) {
 
   if (mode === 'embedded') {
     ctx.effect(() => {
-      gateway.startAll().catch((e) => log.error(null, 'start-all-failed', { error: e }))
-      return () => gateway.stopAll()
+      let timer = null
+      let running = false
+      let disposed = false
+      const attempt = (first) => {
+        timer = null
+        if (disposed) return
+        let r
+        try { r = lock.tryAcquire() } catch (e) { r = { held: true }; log.warn(null, 'lock-unavailable', { error: e }) }
+        if (r.held) {
+          if (!first) { store.reload(); log.info(null, 'standby-takeover', {}) }
+          instance = { state: 'active', pid: process.pid, profile: ownProfile }
+          running = true
+          gateway.startAll().catch((e) => log.error(null, 'start-all-failed', { error: e }))
+          return
+        }
+        if (first || instance?.state !== 'standby') log.warn(null, 'standby', { holderPid: r.holder?.pid, holderProfile: r.holder?.profile })
+        instance = { state: 'standby', pid: process.pid, profile: ownProfile, holder: r.holder ? { pid: r.holder.pid, profile: r.holder.profile ?? null, startedAt: r.holder.startedAt ?? null } : null }
+        timer = setTimeout(() => attempt(false), STANDBY_RETRY_MS)
+        timer.unref?.()
+      }
+      attempt(true)
+      return async () => {
+        disposed = true
+        if (timer) clearTimeout(timer)
+        if (running) await gateway.stopAll()
+        lock.release()
+      }
     }, `${name}: channels`)
   }
   // 给别的插件（定时任务等）用的主动推送服务。

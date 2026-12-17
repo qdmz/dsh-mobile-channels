@@ -1,5 +1,20 @@
 # Changelog
 
+## 0.2.1 — 2026-12-17
+
+修复「App 报 404 service-unknown」/ Fixes the app's `404 service-unknown` when DSH runs a non-`web` profile.
+
+- 根因：DSH 移动端插件只在**它自己所在 profile** 的 `node_modules` 里登记第三方插件声明的数据服务；0.2.0 的说明和安装脚本固定装进 `web`，DSH 跑 `mobile`（无头移动宿主）/ `desktop` 等 profile 时插件既没被加载、也没被登记。
+  Root cause: the mobile plugin registers third-party data services only from its own profile's `node_modules`; 0.2.0's docs and script always installed into `web`.
+- `install.sh`：`--profile` 默认 `auto`——自动找出装了 dsh-mobile-plugin 的 profile 和正在运行的 DSH 用的 profile，全部装上并逐个校验（node_modules + profile bundles）；支持逗号多选、`--dry-run`；提示装在别处的旧副本；发现移动端插件以源码树方式运行时给出说明；`--uninstall` 默认从所有 profile 卸载并清理自登记链接；守护进程形态把 bridge 补丁写进每个目标 profile。
+  `install.sh`: `--profile auto` (default) detects every profile with dsh-mobile-plugin plus the running profile, installs and verifies each; comma lists, `--dry-run`, stale-copy hints, source-tree warning; `--uninstall` cleans all profiles and links.
+- 插件自登记：加载后若移动端插件扫描的 `node_modules` 里没有本包，就建一个指向自己的符号链接（Windows 用 junction），即时生效；`/v1/info` 新增 `registration`（state / profile / ownProfile）。
+  Self-registration via a symlink in the mobile plugin's scan root; `/v1/info.registration`.
+- 单实例锁：同机多个 DSH 进程都装了本插件时只有一个连 IM（`instance.lock`，识别 pid 复用），其余 `standby`：管理接口回 `503 standby`，`/v1/info.instance` 说明持有者，持有者退出后 30 秒内接管（接管前重读状态）。
+  Single-instance lock; standby processes answer `503 standby` and take over within 30 s.
+- README 中英文新增「排错」一节（service-unknown / not-found / standby / pnpm）。Bilingual troubleshooting section.
+- 测试 65 项全部通过；隔离 DSH 0.2.3-alpha.3（仅 127.0.0.1、未连中转）上复现并验证：mobile profile + 插件装在 web → service-unknown；脚本 auto 装进 mobile 后 App 全流程通过；经 --patch 挂载时自登记生效；双进程 standby/接管。
+
 ## 0.2.0 — 2026-12-17
 
 新增钉钉、Telegram 两个通道 / Adds DingTalk and Telegram channels.

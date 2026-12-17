@@ -22,20 +22,23 @@ POST /api/mobile/v1/extension/data          （v2 加密信封，需已配对设
 
 ```json
 {
-  "ok": true, "name": "dsh-mobile-channels", "version": "0.2.0", "apiVersion": 1, "mode": "embedded | bridge | daemon",
+  "ok": true, "name": "dsh-mobile-channels", "version": "0.2.1", "apiVersion": 1, "mode": "embedded | bridge | daemon",
   "kinds": [ { "kind": "wechat", "label": "微信 ClawBot", "maturity": "stable|beta|skeleton|external", "login": "qr|credentials|both|external",
                "capabilities": { "text": true, "image": true, "file": true, "voice": true, "video": true, "stream": false, "typing": true, "proactive": true, "group": false, "window": "24h", "approvalButtons": false, "proxy": false },
                "external": { "package": "@tencent-connect/dsh-qqbot", "integration": "qqbot" } } ],
   "features": ["qr-login","qr-pin","pair-code","allowlist","sessions","logs","push","media-in","media-out","approvals","integrations","wechat-window","approval-buttons","proxy"],
   "integrations": { "qqbot": { "state": "not-installed", "installed": false, "enabled": false, "version": null } },
-  "approvals": { "mode": "im", "timeoutMs": 600000, "pending": 0 }
+  "approvals": { "mode": "im", "timeoutMs": 600000, "pending": 0 },
+  "instance": { "state": "active | standby | starting", "pid": 1234, "profile": "mobile", "holder": { "pid": 999, "profile": "web", "startedAt": 0 } },
+  "registration": { "state": "installed | linked | no-runtime | link-failed | pending", "profile": "mobile", "ownProfile": "mobile" }
 }
 ```
 
-判定：外层 `code:"service-unknown"` = 没装或装了没重启 DSH；`status:404` = 插件在但路径不在（旧版/守护进程没跑）；`apiVersion` 大于 App 支持 → 只读。
+判定：外层 `code:"service-unknown"` = 移动端插件在它自己所在 profile 的 node_modules 里没找到本插件（没装、装进了别的 profile、或装了没重启 DSH；见 README「排错」）；`status:404` = 插件在但路径不在（旧版/守护进程没跑）；`apiVersion` 大于 App 支持 → 只读。
 `kinds[].external` 存在时（QQ）不能「添加通道」，跳到 `/integrations/qqbot` 的安装引导。
 
 0.2.0 起 `kinds` 里多了 `dingtalk`（钉钉，`login:"credentials"`）和 `telegram`（`login:"credentials"`），`features` 多了 `approval-buttons`、`proxy`（均为新增字段，`apiVersion` 仍为 1）。
+0.2.1 起（嵌入模式）多了 `instance`（单实例锁：`standby` 时除 `/info` 外所有接口回 `503 {code:"standby"}`，`holder` 是正在运行通道的进程）和 `registration`（自登记状态：`profile` = 移动端插件扫描的 profile，`ownProfile` = 本插件所在 profile）；新增字段，`apiVersion` 仍为 1。
 `capabilities.approvalButtons`：`true`（Telegram 内联按钮）/ `"p2p"`（钉钉仅单聊卡片按钮）/ 缺省；`capabilities.proxy: true` 表示该通道支持 `config.proxy`（目前只有 Telegram）。
 
 ### 各通道的 config / secrets（POST / PATCH `/channels`）

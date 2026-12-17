@@ -1,6 +1,6 @@
 {
   "name": "dsh-mobile-channels",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "DSH 消息通道插件：企业微信智能机器人 / 飞书 / 微信 ClawBot(iLink) / 钉钉(Stream) / Telegram 的消息进 DeepSeek Harness 会话，回复（含图片/文件）回推；IM 内审批（Telegram 按钮）；Telegram 支持 HTTP/SOCKS5 出站代理；QQ 走腾讯官方插件。App 管理接口经 DSH 移动端插件访问。",
   "keywords": ["dsh", "dsh-plugin", "deepseek-harness", "wecom", "feishu", "lark", "wechat", "clawbot", "ilink", "dingtalk", "telegram", "qqbot", "im", "chatbot"],
   "type": "module",

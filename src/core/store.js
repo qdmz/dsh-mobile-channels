@@ -23,6 +23,13 @@ export class Store {
     }
   }
 
+  /** 从盘上重读（standby 进程接管通道前调用：持锁的那个进程可能已经改过状态）。 */
+  reload () {
+    if (!this.dir) return
+    this.state = readJson(path.join(this.dir, 'state.json')) || EMPTY()
+    this.secrets = readJson(path.join(this.dir, 'secrets.json')) || {}
+  }
+
   save () {
     if (!this.dir) return
     writeAtomic(path.join(this.dir, 'state.json'), this.state)

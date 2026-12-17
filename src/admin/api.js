@@ -9,7 +9,7 @@ export const BASE = '/api/dsh-channels'
 
 export const FEATURES = ['qr-login', 'qr-pin', 'pair-code', 'allowlist', 'sessions', 'logs', 'push', 'media-in', 'media-out', 'approvals', 'integrations', 'wechat-window', 'approval-buttons', 'proxy']
 
-export function createAdminHandler ({ gateway, mode, version, name = 'dsh-mobile-channels', token = null, integrations = () => ({}) }) {
+export function createAdminHandler ({ gateway, mode, version, name = 'dsh-mobile-channels', token = null, integrations = () => ({}), runtime = () => ({}) }) {
   return async function handle (req, res) {
     const url = new URL(req.url, 'http://x')
     if (!url.pathname.startsWith(BASE)) return false
@@ -21,14 +21,23 @@ export function createAdminHandler ({ gateway, mode, version, name = 'dsh-mobile
       if (seg[0] !== 'v1') return send(res, 404, err('not-found', `未知路径 ${p}`))
       const body = ['POST', 'PUT', 'PATCH'].includes(method) ? await readJson(req) : {}
 
+      const rt = runtime() || {}
       // ── 能力探测 ──
       if (seg[1] === 'info' && method === 'GET') {
         const integ = integrations()
         return send(res, 200, {
           ok: true, name, version, apiVersion: GATEWAY_API_VERSION, mode, kinds: gateway.kindInfo(), features: FEATURES,
+          ...(rt.instance ? { instance: rt.instance } : {}),
+          ...(rt.registration ? { registration: rt.registration } : {}),
           integrations: Object.fromEntries(Object.entries(integ).map(([k, v]) => [k, { state: v.state, installed: v.installed, enabled: v.enabled, version: v.version }])),
           approvals: { mode: gateway.options.approvalMode, timeoutMs: gateway.options.approvalTimeoutMs, pending: gateway.approvals.list().length },
         })
+      }
+
+      // 另一个 DSH 进程持有通道锁：本进程只回能力探测，其余一律 503，免得两边同时改状态。
+      if (rt.instance && rt.instance.state === 'standby') {
+        const h = rt.instance.holder || {}
+        return send(res, 503, err('standby', `消息通道正由另一个 DSH 进程运行（pid ${h.pid ?? '?'}${h.profile ? `，profile ${h.profile}` : ''}）。请在那个 DSH 上管理，或停掉它后本进程会在 30 秒内自动接管。`))
       }
 
       if (seg[1] === 'integrations' && method === 'GET') {

@@ -1,4 +1,4 @@
-# 把 dsh-mobile-channels 挂进 profile（dsh plugin --profile web add dsh-mobile-channels）
+# 把 dsh-mobile-channels 挂进 profile（装进 DSH 移动端插件所在的那个 profile，见 install.sh）
 # name 必须与 package.json 的 name 逐字一致。
 - insert:
     - id: dsh-mobile-channels
