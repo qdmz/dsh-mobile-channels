@@ -41,17 +41,17 @@ DSH 要执行需要审批的工具时，在 IM 里回复「同意 / 拒绝」（
 
 ```sh
 # 推荐：一键脚本（自动找出装了移动端插件的 profile 和正在运行的 DSH 用的 profile，全部装上）
-curl -fsSL https://github.com/qdmz/dsh-mobile-channels/releases/download/v0.2.1/install.sh | bash
+curl -fsSL https://github.com/qdmz/dsh-mobile-channels/releases/download/v0.2.2/install.sh | bash
 
 # 手动：先查移动端插件在哪个 profile（profiles/ 后面那一段就是名字），再装进去
 ls -d ~/.dsh/profiles/*/node_modules/dsh-mobile-plugin
-dsh plugin --profile <名字> add https://github.com/qdmz/dsh-mobile-channels/releases/download/v0.2.1/dsh-mobile-channels-0.2.1.tgz --config.strict-dep-builds=false
+dsh plugin --profile <名字> add https://github.com/qdmz/dsh-mobile-channels/releases/download/v0.2.2/dsh-mobile-channels-0.2.2.tgz --config.strict-dep-builds=false
 
 # 可选：守护进程形态（通道跑在 systemd --user 服务里，只绑 127.0.0.1:18790）
-curl -fsSL https://github.com/qdmz/dsh-mobile-channels/releases/download/v0.2.1/install.sh | bash -s -- --daemon
+curl -fsSL https://github.com/qdmz/dsh-mobile-channels/releases/download/v0.2.2/install.sh | bash -s -- --daemon
 ```
 
-GitHub Release 下载慢时，脚本也可以从 `https://cdn.jsdelivr.net/gh/qdmz/dsh-mobile-channels@v0.2.1/install.sh` 或 `https://raw.githubusercontent.com/qdmz/dsh-mobile-channels/v0.2.1/install.sh` 取（插件包本身仍从 Release 下载，可用 `--from <本地tgz>` 指定）。
+GitHub Release 下载慢时，脚本也可以从 `https://cdn.jsdelivr.net/gh/qdmz/dsh-mobile-channels@v0.2.2/install.sh` 或 `https://raw.githubusercontent.com/qdmz/dsh-mobile-channels/v0.2.2/install.sh` 取（插件包本身仍从 Release 下载，可用 `--from <本地tgz>` 指定）。
 
 `--config.strict-dep-builds=false`：较新的 pnpm（实测 12.x）会因飞书 SDK 依赖 protobufjs 的构建脚本被忽略而报 `ERR_PNPM_IGNORED_BUILDS`，DSH 随后不会把插件登记进 profile；这个参数关掉该严格检查（protobufjs 的脚本不是必需的）。
 
@@ -59,13 +59,13 @@ GitHub Release 下载慢时，脚本也可以从 `https://cdn.jsdelivr.net/gh/qd
 
 > 本包**没有发布到 npm**（npm 上的 `dsh-channels`、`dsh-mobile-companion` 是别人的包，与本项目无关），请用上面的 Release 地址安装。
 
-**从 0.1.x / 0.2.0 升级**：重新执行一键脚本（守护进程形态带 `--daemon`），然后重启 DSH。通道、名单、会话和凭据都在状态目录里，升级不受影响。按 0.2.0 旧说明装进了 `web`、而 DSH 实际跑的是别的 profile 的，脚本会补装到正确的 profile，并提示 `web` 里那份可以删掉（留着也无害）。
+**从 0.1.x / 0.2.0 升级**：重新执行一键脚本（守护进程形态带 `--daemon`），然后重启 DSH。通道、名单、会话和凭据都在状态目录里，升级不受影响。按 0.2.0 旧说明装进了 `web`、而 DSH 实际跑的是别的 profile 的，脚本会补装到正确的 profile，并提示 `web` 里那份可以删掉（留着也无害）。已经**手工修过**的宿主（移动端插件 profile 里建了指向别处的链接、或在 `cordis.patch.yml` 里手写了 insert）也可以直接重跑：链接会换成正式安装，手写的 insert 只提示不改；即使插件被挂了两次，单实例锁也保证只有一个实例运行通道。
 
 **0.2.1 起的两层保护**：
 - 自登记：插件被加载后，若发现移动端插件扫描的 `node_modules` 里没有自己（例如经 `--patch` 从别处挂进来），会在那里建一个指向自己的符号链接，移动端插件下次请求就能看到，不用重启。
 - 单实例：同一台机器上多个 DSH 进程都装了本插件时，只有一个进程连 IM（锁文件 `~/.dsh/dsh-mobile-channels/instance.lock`），其余进程的管理接口回 `503 standby` 并说明是哪个进程在跑；那个进程退出后 30 秒内自动接管。
 
-卸载：`curl -fsSL https://github.com/qdmz/dsh-mobile-channels/releases/download/v0.2.1/install.sh | bash -s -- --uninstall`（从所有装过的 profile 卸掉，并删自登记链接），或 `dsh plugin --profile <名字> remove dsh-mobile-channels`。状态目录 `~/.dsh/dsh-mobile-channels` 保留，不需要可手动删除。
+卸载：`curl -fsSL https://github.com/qdmz/dsh-mobile-channels/releases/download/v0.2.2/install.sh | bash -s -- --uninstall`（从所有装过的 profile 卸掉，并删自登记链接），或 `dsh plugin --profile <名字> remove dsh-mobile-channels`。状态目录 `~/.dsh/dsh-mobile-channels` 保留，不需要可手动删除。
 
 ## 排错
 
@@ -83,7 +83,7 @@ GitHub Release 下载慢时，脚本也可以从 `https://cdn.jsdelivr.net/gh/qd
 ls -d ~/.dsh/profiles/*/node_modules/dsh-mobile-plugin     # 移动端插件在哪个 profile
 ls -d ~/.dsh/profiles/*/node_modules/dsh-mobile-channels   # 本插件在哪个 profile（两者要有交集）
 ps -eo args | grep -E 'dsh|host\.js' | grep -v grep       # DSH 实际用哪个 profile 启动
-curl -fsSL https://github.com/qdmz/dsh-mobile-channels/releases/download/v0.2.1/install.sh | bash -s -- --dry-run   # 看脚本的检测结果
+curl -fsSL https://github.com/qdmz/dsh-mobile-channels/releases/download/v0.2.2/install.sh | bash -s -- --dry-run   # 看脚本的检测结果
 ```
 
 修复：执行一键脚本（或手动 `dsh plugin --profile <移动端插件所在 profile> add …tgz`），重启 DSH，在 App 里点「重新检测」。
@@ -183,7 +183,13 @@ curl -fsSL https://github.com/qdmz/dsh-mobile-channels/releases/download/v0.2.1/
 dsh plugin --profile <移动端插件所在 profile，通常与本插件相同> add @tencent-connect/dsh-qqbot
 ```
 
-装完重启 DSH，按其文档在 [QQ 开放平台](https://q.qq.com) 配置 AppID/AppSecret。本插件的 `/integrations/qqbot` 会显示它是否已安装、已加载、已启用。
+装完重启 DSH。**0.2.2 起可以直接在手机 App「消息通道 → QQ 机器人」里配置**（需 App 1.0.11+）：
+
+- **扫码绑定（推荐）**：官方插件向 QQ 申请绑定二维码，App 在手机上画出来，用手机 QQ 扫码确认即自动创建并绑定机器人，凭据由官方插件保存；
+- **手动填写**：在 [QQ 开放平台](https://q.qq.com) 创建机器人，「开发设置」里复制 AppID / AppSecret 填进去（AppSecret 只写，任何接口都不回传）；上线前在「沙箱配置」里加入自己的 QQ 或测试群；
+- 绑定后可改：群聊需 @、私聊流式、显示工具结果、忙时排队/插话、私聊/群聊/斜杠命令的访问模式（所有人/白名单/关闭），生成主人/私聊/群配对码（在 QQ 里把配对码发给机器人即加入白名单），解绑。
+
+实现方式：本插件不自己写官方插件的配置，而是调用官方插件在 DSH 上注册的配置接口（`/api/dsh-qqbot/bind|config|account`，经 DSH 登录态）。官方插件把凭据写进**它自己所在 profile** 的 `cordis.patch.yml` 并自动热重载，**不需要重启 DSH**；所以它装在 web 还是 mobile 都行，只要被当前运行的 DSH 加载。装在了别的 profile、当前 DSH 没加载时，App 会给出装进当前 profile 的命令。接口见 [docs/API.md](docs/API.md)。
 
 ### 腾讯元宝
 

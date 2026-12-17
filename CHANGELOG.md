@@ -1,5 +1,16 @@
 # Changelog
 
+## 0.2.2 — 2026-12-17
+
+QQ 官方插件可在 App 里配置 / Configure the official QQ plugin from the app.
+
+- 新增 `/v1/integrations/qqbot/{status,credentials,qr,unbind,config,pair}`：调用腾讯官方 `@tencent-connect/dsh-qqbot` 自己注册在 DSH 上的配置 RPC（`/api/dsh-qqbot/bind|config|account`，带调用方会话 cookie 转发），不自己写它的配置文件。支持**扫码绑定**（官方插件生成二维码地址，App 本地渲染、轮询状态）、手动 AppID / AppSecret（只写，所有返回剔除凭据字段）、解绑、白名单字段设置（自动带 expectedAppId / accessRevision）、配对码。官方插件写入它自己所在 profile 并热重载，无需重启，web / mobile profile 都可用；没被当前 DSH 加载时给出装进当前 profile 的命令。
+  New QQ config endpoints proxying the official plugin's own RPC: QR binding, write-only AppID/AppSecret, unbind, settings, pair codes; hot reload, any profile.
+- QQ 探测：优先看当前 DSH 用的 profile；安装命令指向当前 profile。
+- 升级幂等：已手工修过的宿主（移动端插件 profile 里有指向别处的链接、或 `cordis.patch.yml` 里手写了 insert）可直接重跑安装脚本——链接换成正式安装，手写 insert 只提示不改；单实例锁新增同进程检测，插件被挂两次也只有一个实例运行通道。
+  Idempotent upgrade over hand-fixed hosts; in-process single-instance guard.
+- 测试 68 项通过；隔离 DSH 0.2.3-alpha.3（仅 127.0.0.1）+ 官方 dsh-qqbot 0.5.6 实测：扫码二维码地址、手动凭据写入与热重载（假凭据如实报「机器人不存在」）、设置保存、配对码、解绑全部经 App 协议跑通。
+
 ## 0.2.1 — 2026-12-17
 
 修复「App 报 404 service-unknown」/ Fixes the app's `404 service-unknown` when DSH runs a non-`web` profile.

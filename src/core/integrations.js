@@ -28,7 +28,7 @@ export function profileDirs ({ ctx, profileDir, env = process.env } = {}) {
 
 function readJson (f) { try { return JSON.parse(fs.readFileSync(f, 'utf8')) } catch { return null } }
 
-export function detectQqbot ({ ctx = null, profileDir = null, env = process.env, profileName = 'web' } = {}) {
+export function detectQqbot ({ ctx = null, profileDir = null, env = process.env, profileName = 'web', runningProfile = null } = {}) {
   const out = {
     id: 'qqbot',
     package: QQBOT_PACKAGE,
@@ -61,7 +61,9 @@ export function detectQqbot ({ ctx = null, profileDir = null, env = process.env,
     }
   } catch (e) { out.diagnostic = `loader: ${e.message}` }
   // 2) 磁盘
-  for (const dir of profileDirs({ ctx, profileDir, env })) {
+  const dirs = profileDirs({ ctx, profileDir, env })
+  if (runningProfile) dirs.sort((a, b) => (path.basename(b) === runningProfile) - (path.basename(a) === runningProfile))
+  for (const dir of dirs) {
     const pkg = readJson(path.join(dir, 'package.json'))
     const dep = pkg?.dependencies?.[QQBOT_PACKAGE] || pkg?.devDependencies?.[QQBOT_PACKAGE]
     const mod = readJson(path.join(dir, 'node_modules', ...QQBOT_PACKAGE.split('/'), 'package.json'))
@@ -73,13 +75,15 @@ export function detectQqbot ({ ctx = null, profileDir = null, env = process.env,
       break
     }
   }
-  const profile = out.profile || profileName
+  out.runningProfile = runningProfile
+  // 装在了别的 profile、当前 DSH 没加载：命令指向当前 DSH 用的 profile。
+  const profile = (out.installed && !out.loaded && runningProfile) ? runningProfile : (out.profile || runningProfile || profileName)
   out.state = !out.installed ? 'not-installed' : !out.loaded ? 'installed-not-loaded' : !out.enabled ? 'disabled' : out.phase === 'failed' ? 'failed' : out.configured === false ? 'needs-config' : out.phase === 'active' ? 'active' : (out.phase || 'unknown')
   out.install = {
     command: `dsh plugin --profile ${profile} add ${QQBOT_PACKAGE}`,
     commandMirror: `dsh plugin --profile ${profile} add ${QQBOT_PACKAGE} --registry https://registry.npmmirror.com`,
     script: 'curl -fsSL https://raw.githubusercontent.com/tencent-connect/dsh-qqbot/main/install.sh | sh',
-    then: '重启 DSH（dsh web / 桌面版）；然后按官方说明扫码或填 QQ 开放平台 AppID / AppSecret（环境变量 QQBOT_APPID / QQBOT_SECRET）',
+    then: '重启 DSH；然后在 App「消息通道 → QQ」里扫码绑定，或填 QQ 开放平台（q.qq.com）机器人的 AppID / AppSecret（保存后官方插件自动重载）',
     docs: 'https://github.com/tencent-connect/dsh-qqbot',
     platform: 'https://q.qq.com',
   }

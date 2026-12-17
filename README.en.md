@@ -42,17 +42,17 @@ Requires Node.js ≥ 22, DSH ≥ 0.2 (`dsh` on PATH) and `pnpm` (used by `dsh pl
 
 ```sh
 # Recommended: install script (finds the profile(s) holding the mobile plugin and the profile the running DSH uses, installs into all of them)
-curl -fsSL https://github.com/qdmz/dsh-mobile-channels/releases/download/v0.2.1/install.sh | bash
+curl -fsSL https://github.com/qdmz/dsh-mobile-channels/releases/download/v0.2.2/install.sh | bash
 
 # Manual: find the mobile plugin's profile (the segment after profiles/), then install there
 ls -d ~/.dsh/profiles/*/node_modules/dsh-mobile-plugin
-dsh plugin --profile <name> add https://github.com/qdmz/dsh-mobile-channels/releases/download/v0.2.1/dsh-mobile-channels-0.2.1.tgz --config.strict-dep-builds=false
+dsh plugin --profile <name> add https://github.com/qdmz/dsh-mobile-channels/releases/download/v0.2.2/dsh-mobile-channels-0.2.2.tgz --config.strict-dep-builds=false
 
 # Optional: daemon mode (channels in a systemd --user service bound to 127.0.0.1:18790)
-curl -fsSL https://github.com/qdmz/dsh-mobile-channels/releases/download/v0.2.1/install.sh | bash -s -- --daemon
+curl -fsSL https://github.com/qdmz/dsh-mobile-channels/releases/download/v0.2.2/install.sh | bash -s -- --daemon
 ```
 
-If GitHub Releases are slow, fetch the script from `https://cdn.jsdelivr.net/gh/qdmz/dsh-mobile-channels@v0.2.1/install.sh` or `https://raw.githubusercontent.com/qdmz/dsh-mobile-channels/v0.2.1/install.sh` (the package itself still comes from the Release; use `--from <local tgz>` to override).
+If GitHub Releases are slow, fetch the script from `https://cdn.jsdelivr.net/gh/qdmz/dsh-mobile-channels@v0.2.2/install.sh` or `https://raw.githubusercontent.com/qdmz/dsh-mobile-channels/v0.2.2/install.sh` (the package itself still comes from the Release; use `--from <local tgz>` to override).
 
 `--config.strict-dep-builds=false`: recent pnpm (seen with 12.x) fails with `ERR_PNPM_IGNORED_BUILDS` over protobufjs (a Feishu SDK dependency) and DSH then does not register the plugin in the profile; the flag turns that strict check off (the protobufjs script is not needed).
 
@@ -60,13 +60,13 @@ Then **restart DSH** the way you normally start it (`dsh web`, `dsh mobile`, the
 
 > This package is **not published to npm** (the npm packages `dsh-channels` and `dsh-mobile-companion` belong to other people). Install from the Release URL above.
 
-**Upgrading from 0.1.x / 0.2.0**: re-run the install script (add `--daemon` in daemon mode), then restart DSH. Channels, allowlists, sessions and credentials live in the state directory and survive the upgrade. If you followed the old 0.2.0 instructions and installed into `web` while DSH runs another profile, the script adds the right profile and tells you the `web` copy can go (keeping it is harmless).
+**Upgrading from 0.1.x / 0.2.0**: re-run the install script (add `--daemon` in daemon mode), then restart DSH. Channels, allowlists, sessions and credentials live in the state directory and survive the upgrade. If you followed the old 0.2.0 instructions and installed into `web` while DSH runs another profile, the script adds the right profile and tells you the `web` copy can go (keeping it is harmless). Hosts that were **fixed by hand** (a symlink in the mobile plugin's profile, or a hand-written insert in `cordis.patch.yml`) can re-run it too: the link is replaced by a proper install, a hand-written insert is only reported, never edited; even if the plugin ends up mounted twice, the single-instance lock keeps one instance running the channels.
 
 **Two safeguards since 0.2.1**:
 - Self-registration: once loaded, if the plugin isn't in the `node_modules` the mobile plugin scans (e.g. mounted from elsewhere via `--patch`), it symlinks itself there; the mobile plugin sees it on the next request, no restart.
 - Single instance: when several DSH processes on one machine have the plugin, only one connects to the IMs (lock file `~/.dsh/dsh-mobile-channels/instance.lock`); the others answer admin calls with `503 standby` naming the running process, and take over within 30 s after it exits.
 
-Uninstall: `curl -fsSL https://github.com/qdmz/dsh-mobile-channels/releases/download/v0.2.1/install.sh | bash -s -- --uninstall` (removes it from every profile and deletes self-registration links), or `dsh plugin --profile <name> remove dsh-mobile-channels`. State in `~/.dsh/dsh-mobile-channels` is kept.
+Uninstall: `curl -fsSL https://github.com/qdmz/dsh-mobile-channels/releases/download/v0.2.2/install.sh | bash -s -- --uninstall` (removes it from every profile and deletes self-registration links), or `dsh plugin --profile <name> remove dsh-mobile-channels`. State in `~/.dsh/dsh-mobile-channels` is kept.
 
 ## Troubleshooting
 
@@ -84,7 +84,7 @@ Check:
 ls -d ~/.dsh/profiles/*/node_modules/dsh-mobile-plugin     # which profile holds the mobile plugin
 ls -d ~/.dsh/profiles/*/node_modules/dsh-mobile-channels   # which profile holds this plugin (they must overlap)
 ps -eo args | grep -E 'dsh|host\.js' | grep -v grep       # which profile DSH was started with
-curl -fsSL https://github.com/qdmz/dsh-mobile-channels/releases/download/v0.2.1/install.sh | bash -s -- --dry-run   # the script's detection
+curl -fsSL https://github.com/qdmz/dsh-mobile-channels/releases/download/v0.2.2/install.sh | bash -s -- --dry-run   # the script's detection
 ```
 
 Fix: run the install script (or `dsh plugin --profile <mobile plugin's profile> add …tgz`), restart DSH, tap "Check again" in the app.
@@ -182,7 +182,13 @@ Use Tencent's official plugin (MIT):
 dsh plugin --profile <the mobile plugin's profile> add @tencent-connect/dsh-qqbot
 ```
 
-Restart DSH and configure AppID/AppSecret per its docs on the [QQ open platform](https://q.qq.com). `/integrations/qqbot` reports whether it is installed, loaded and enabled.
+Restart DSH. **Since 0.2.2 you can configure it in the phone app under Message channels → QQ bot** (app 1.0.11+):
+
+- **QR binding (recommended)**: the official plugin requests a binding QR code from QQ, the app draws it on the phone, scan and confirm with mobile QQ and a bot is created and bound automatically; the plugin stores the credentials;
+- **Manual**: create a bot on the [QQ open platform](https://q.qq.com), copy AppID / AppSecret from Development settings (the AppSecret is write-only and never returned by any API); add your QQ account or a test group under Sandbox before going live;
+- Once bound: require @mention in groups, stream DMs, show tool results, queue/interrupt while busy, access modes for DMs / groups / slash commands (anyone / allowlist / off), owner / DM / group pair codes (send the code to the bot in QQ to join), unbind.
+
+How it works: this plugin does not write the official plugin's config itself; it calls the config API the official plugin registers on DSH (`/api/dsh-qqbot/bind|config|account`, under the DSH session). The official plugin writes credentials into **its own profile's** `cordis.patch.yml` and hot-reloads, **no DSH restart needed** — so it works whether it lives in web or mobile, as long as the running DSH loads it. If it sits in another profile the running DSH doesn't load, the app shows the command to install it into the current one. API in [docs/API.md](docs/API.md).
 
 ### Tencent Yuanbao
 

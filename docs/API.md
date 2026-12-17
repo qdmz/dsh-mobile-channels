@@ -22,7 +22,7 @@ POST /api/mobile/v1/extension/data          （v2 加密信封，需已配对设
 
 ```json
 {
-  "ok": true, "name": "dsh-mobile-channels", "version": "0.2.1", "apiVersion": 1, "mode": "embedded | bridge | daemon",
+  "ok": true, "name": "dsh-mobile-channels", "version": "0.2.2", "apiVersion": 1, "mode": "embedded | bridge | daemon",
   "kinds": [ { "kind": "wechat", "label": "微信 ClawBot", "maturity": "stable|beta|skeleton|external", "login": "qr|credentials|both|external",
                "capabilities": { "text": true, "image": true, "file": true, "voice": true, "video": true, "stream": false, "typing": true, "proactive": true, "group": false, "window": "24h", "approvalButtons": false, "proxy": false },
                "external": { "package": "@tencent-connect/dsh-qqbot", "integration": "qqbot" } } ],
@@ -132,6 +132,21 @@ Telegram 的审批提示带内联按钮（callback_data `dshap:approve|reject:<i
 | GET `/logs?after=&channel=&limit=` | 增量日志 `logs[] = {seq, ts, level, channel, event, …}`（凭据字段打码） |
 | POST `/push` | `{channel, target:{userId|chatId|openId}, text}`；微信 target 可省略（= 主人）；钉钉 / Telegram 见上表 |
 | GET `/integrations` · `/integrations/qqbot` | QQ 官方插件状态与安装命令 |
+
+### QQ 官方插件配置（0.2.2+，嵌入 / bridge 模式）
+
+经官方插件 `@tencent-connect/dsh-qqbot` 自己注册在 DSH 上的 RPC（`/api/dsh-qqbot/{bind,config,account}`），请求带调用方的 DSH 会话 cookie 原样转发；官方插件写入它自己所在 profile 的 `cordis.patch.yml` 并热重载，无需重启。任何返回都剔除 secret/token/password 字段。
+
+| 方法 · 路径 | 说明 |
+|---|---|
+| GET `/integrations/qqbot/status` | `{integration, configurable, bind:{phase: starting\|waiting\|saving\|failed\|bound, url?(扫码地址), appId?, connection?:{state,since,ping,reason}}, config?(无凭据，含 access、accessRevision), restartHint?, setupDocs, platform}`。`configurable:false`（没装 / 没加载 / 禁用 / 失败）时只有 `integration` 与 `restartHint` |
+| POST `/integrations/qqbot/credentials` | `{appId, appSecret}` → 官方 `bind.manual`；回 `{ok, reload:true}` |
+| POST `/integrations/qqbot/qr` | 重新生成扫码二维码（`bind.refresh`），之后轮询 status |
+| POST `/integrations/qqbot/unbind` | 解绑（`bind.unbind`） |
+| PATCH `/integrations/qqbot/config` | 白名单字段 `requireMention streaming showToolResults debug provider model preset groupPrompt directPrompt messageHandlingMode(queue\|interrupt) access{c2cMode,groupMode,commandMode: open\|allowlist\|disabled, c2cAllow, groupAllow} cwd sessionIdleTimeout`；自动带 `expectedAppId` / `accessRevision`；`appId/appSecret` 拒绝（400） |
+| GET / POST `/integrations/qqbot/pair` | 配对码与名单；POST `{action: issue\|end\|manual\|rename\|revoke, purpose: owner\|allow-c2c\|allow-group, …}` |
+
+错误码：`qqbot/not-loaded`（409，当前 DSH 没加载官方插件或版本过旧）、`qqbot/unauthorized`（502）、`qqbot/unreachable`、`config/conflict` / `config/account-changed`（409，刷新后重试）、`bind/invalid-credentials` 等官方码原样透传。
 
 `/integrations/qqbot`：
 

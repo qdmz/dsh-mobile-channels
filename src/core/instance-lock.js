@@ -11,6 +11,10 @@ import path from 'node:path'
 
 export const LOCK_FILE = 'instance.lock'
 
+// 同一进程里的持有者（插件被挂了两次时——例如 profile bundles 里有它、cordis.patch.yml 里又手工 insert 了一行——
+// 两个实例 pid 相同，光看锁文件会都以为是自己的）。按锁文件路径登记，只允许一个实例持有。
+const IN_PROCESS = globalThis.__dshMobileChannelsLocks ??= new Map()
+
 /** Linux：进程启动时刻（/proc/<pid>/stat 第 22 列），用来识别「pid 被别的进程复用」（容器重启后很常见）。 */
 export function procStart (pid) {
   try {
@@ -44,18 +48,20 @@ export class InstanceLock {
   /** 抢锁。返回 { held: true } 或 { held: false, holder }。没有状态目录（纯内存测试）恒为持有。 */
   tryAcquire () {
     if (!this.file) { this.held = true; return { held: true } }
+    const owner = IN_PROCESS.get(this.file)
+    if (owner && owner !== this && owner.held && owner.me.pid === this.me.pid) { this.held = false; return { held: false, holder: { ...owner.me, sameProcess: true } } }
     for (let attempt = 0; attempt < 2; attempt++) {
       try {
         fs.mkdirSync(path.dirname(this.file), { recursive: true, mode: 0o700 })
         const fd = fs.openSync(this.file, 'wx', 0o600)
         try { fs.writeSync(fd, JSON.stringify(this.me)) } finally { fs.closeSync(fd) }
-        this.held = true
+        this.held = true; IN_PROCESS.set(this.file, this)
         return { held: true }
       } catch (e) {
         if (e?.code !== 'EEXIST') throw e
       }
       const h = this.holder()
-      if (h && h.pid === this.me.pid && h.hostname === this.me.hostname && (!h.procStart || !this.me.procStart || h.procStart === this.me.procStart)) { this.held = true; return { held: true } }
+      if (h && h.pid === this.me.pid && h.hostname === this.me.hostname && (!h.procStart || !this.me.procStart || h.procStart === this.me.procStart)) { this.held = true; IN_PROCESS.set(this.file, this); return { held: true } }
       // 持锁进程还活着（且是这台机器上的）→ 让它跑。别的机器（共享目录）的锁无法判断存活，也当它活着。
       if (h && (h.hostname !== this.me.hostname || this.isAlive(h.pid, h.procStart))) { this.held = false; return { held: false, holder: h } }
       // 过期锁（进程已退出 / 文件损坏）：摘掉再抢一次。
@@ -67,6 +73,7 @@ export class InstanceLock {
 
   release () {
     if (!this.file || !this.held) return
+    if (IN_PROCESS.get(this.file) === this) IN_PROCESS.delete(this.file)
     const h = this.holder()
     if (h && h.pid === this.me.pid && h.hostname === this.me.hostname) { try { fs.unlinkSync(this.file) } catch {} }
     this.held = false

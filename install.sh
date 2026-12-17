@@ -8,7 +8,7 @@
 #   --profile <name>      装进哪个 DSH profile；可用逗号写多个（web,mobile）。默认 auto：
 #                         自动找出装了 dsh-mobile-plugin 的 profile（DSH_HOME/profiles/*）以及正在运行的 DSH 用的 profile，
 #                         全部装上；一个都找不到才退回 web。桌面版 profile 是 desktop（需先完全退出桌面版）
-#   --version <x.y.z>     安装的版本（默认 0.2.1）
+#   --version <x.y.z>     安装的版本（默认 0.2.2）
 #   --from <spec>         自定义来源：本地 .tgz 路径、.tgz 的 URL，或 git URL（默认 GitHub Release 里的 tgz）
 #   --daemon              守护进程形态：通道长连接跑在 systemd --user 服务里，DSH 插件只开会话桥
 #   --port <n>            守护进程管理口（默认 18790，只绑 127.0.0.1）
@@ -22,7 +22,7 @@ set -euo pipefail
 
 REPO="qdmz/dsh-mobile-channels"
 PKG="dsh-mobile-channels"
-VERSION="0.2.1"
+VERSION="0.2.2"
 PROFILE="auto"
 DRY=0
 FROM=""
@@ -221,6 +221,19 @@ for p in $TARGETS; do
     fi
   fi
 done
+# 已手工修过的宿主：profile 补丁里另有一行手写的 insert（不在本脚本的标记段里）会和 bundle 再挂一次。
+# 不替用户改文件，只提示；插件自身的单实例锁保证同一进程里即使挂两次也只有一个实例连 IM。
+for p in $TARGETS; do
+  use_profile "$p"; [ -f "$PATCH_FILE" ] || continue
+  if node -e '
+    const s = require("fs").readFileSync(process.argv[1], "utf8"); const b = process.argv[2], e = process.argv[3]
+    const i = s.indexOf(b), j = s.indexOf(e); const rest = i >= 0 && j > i ? s.slice(0, i) + s.slice(j) : s
+    process.exit(/^\s*-?\s*(id|name):\s*[^\n]*dsh-mobile-channels/m.test(rest.replace(/#.*$/gm, "")) && /insert/.test(rest) ? 0 : 1)
+  ' "$PATCH_FILE" "$MARK_BEGIN" "$MARK_END" 2>/dev/null; then
+    say "注意：$PATCH_FILE 里有手写的 dsh-mobile-channels 条目（可能是之前手工修复留下的）。"
+    say "      插件现在已通过 profile bundles 加载；若那是一条 insert，建议删掉它，免得同一个插件被挂两次（不删也只会有一个实例运行通道）。"
+  fi
+done
 [ -n "$FAILED" ] && die "这些 profile 安装失败：$FAILED（看上面 pnpm 的报错；常见是网络或 pnpm 版本问题）"
 # 装进了不带移动端插件、也没在运行的 profile（例如按 0.2.0 的旧说明装进了 web）：无害（同一时刻只有一个 DSH 进程会跑通道），提示一下。
 if [ "$PROFILE" = "auto" ]; then
@@ -273,4 +286,4 @@ fi
 
 say "完成。请重启 DSH（用你平时启动它的那条命令，例如 dsh web / 移动宿主服务）让插件生效，然后在 App「消息通道」点「重新检测」。"
 say "仍显示 service-unknown？见 README「排错」一节（https://github.com/$REPO#排错）。"
-say "然后在手机 DSH App「消息通道」里添加飞书 / 企业微信 / 微信 ClawBot / 钉钉 / Telegram（中国大陆服务器的 Telegram 要填代理）；QQ 请装腾讯官方插件：dsh plugin --profile $PROFILE add @tencent-connect/dsh-qqbot"
+say "然后在手机 DSH App「消息通道」里添加飞书 / 企业微信 / 微信 ClawBot / 钉钉 / Telegram（中国大陆服务器的 Telegram 要填代理）；QQ 用腾讯官方插件（dsh plugin --profile $PROFILE add @tencent-connect/dsh-qqbot），装好后在 App「消息通道 → QQ 机器人」扫码或填 AppID 绑定"

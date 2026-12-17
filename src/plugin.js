@@ -20,6 +20,7 @@ import { KINDS } from './adapters/index.js'
 import { InProcessDshBackend } from './backends/inprocess.js'
 import { createAdminHandler, BASE } from './admin/api.js'
 import { createBridgeHandler, BRIDGE_BASE } from './admin/bridge.js'
+import { createQqbotHandler } from './admin/qqbot.js'
 import { detectQqbot } from './core/integrations.js'
 import { startRegistration, profileNameOf } from './core/registration.js'
 import { InstanceLock } from './core/instance-lock.js'
@@ -47,7 +48,6 @@ export function apply (ctx, config = {}) {
     outboundRoots: Array.isArray(config.outboundRoots) ? config.outboundRoots : null,
   }
   const gateway = new Gateway({ store, backend, kinds: KINDS, log, options })
-  const integrations = () => ({ qqbot: detectQqbot({ ctx, profileDir: config.profileDir || null }) })
   // 自登记：确保移动端插件扫描的那个 profile node_modules 里有本包（见 core/registration.js）。
   const getRuntime = () => (typeof ctx.get === 'function' ? ctx.get('dshMobilePluginRuntime') : null)
   const ownProfile = profileNameOf(path.dirname(PKG_DIR))
@@ -59,6 +59,10 @@ export function apply (ctx, config = {}) {
   // 单实例：多个 profile 同时跑时只有一个进程连 IM（见 core/instance-lock.js）。
   const lock = mode === 'embedded' ? new InstanceLock(store.dir, { profile: ownProfile }) : null
   let instance = mode === 'embedded' ? { state: 'starting', pid: process.pid, profile: ownProfile } : null
+  // 「当前 DSH 用的 profile」：优先移动端插件所在的那个（自登记结果），其次本插件所在的。
+  const runningProfile = () => registration?.current()?.profile || ownProfile || null
+  const integrations = () => ({ qqbot: detectQqbot({ ctx, profileDir: config.profileDir || null, runningProfile: runningProfile() }) })
+  const qqbot = createQqbotHandler({ detect: () => integrations().qqbot })
   const runtime = () => {
     const r = registration?.current() || { state: 'pending' }
     return {
@@ -76,6 +80,7 @@ export function apply (ctx, config = {}) {
     auth: (request) => (pathOf(request?.url).startsWith(BRIDGE_BASE) ? 'anonymous' : 'required'),
     handler: async (req, res) => {
       if (await bridge(req, res)) return
+      if (await qqbot(req, res)) return
       if (mode === 'embedded' && await admin(req, res)) return
       // bridge 模式：App 仍然只认 DSH 端口上的 /api/dsh-channels/v1/*，这里原样转给本机守护进程。
       if (mode === 'bridge' && config.daemonUrl) return proxyToDaemon(req, res, config.daemonUrl, config.daemonToken)

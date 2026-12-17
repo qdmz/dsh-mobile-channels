@@ -116,3 +116,16 @@ test('standby 进程：/v1/info 照回（带 instance/registration），其余�
     assert.match(j.error.message, /pid 1，profile mobile/)
   } finally { srv.close() }
 })
+
+test('同一进程挂了两次（bundle + 手工 insert）：第二个实例 standby，不会双开', () => {
+  const dir = mkdtempSync(join(tmpdir(), 'dmc-lock2-'))
+  const a = new InstanceLock(dir, { profile: 'mobile' })
+  const b = new InstanceLock(dir, { profile: 'mobile' })
+  assert.equal(a.tryAcquire().held, true)
+  const r = b.tryAcquire()
+  assert.equal(r.held, false)
+  assert.equal(r.holder.sameProcess, true)
+  a.release()
+  assert.equal(b.tryAcquire().held, true)
+  b.release()
+})
